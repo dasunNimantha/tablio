@@ -241,7 +241,7 @@ jobs:
     timeout-minutes: 30
     services:
       postgres:
-        image: postgres:18
+        image: postgres:19
         env:
           POSTGRES_USER: test
           POSTGRES_PASSWORD: test
@@ -377,7 +377,7 @@ jobs:
     timeout-minutes: 45
     services:
       postgres:
-        image: postgres:18
+        image: postgres:19
         env:
           POSTGRES_USER: test
           POSTGRES_PASSWORD: test
