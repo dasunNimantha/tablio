@@ -65,7 +65,7 @@ log = "0.4"
 # `constant_memory`: exports stream rows to a temp file instead of
 # holding the whole worksheet in memory.
 rust_xlsxwriter = { version = "0.104", features = ["chrono", "constant_memory"] }
-calamine = { version = "0.38", features = ["dates"] }
+calamine = { version = "0.39", features = ["dates"] }
 # Private (0600) temp files for dumps and atomic config writes.
 tempfile = "3"
 # Connection passwords live in the OS credential store: macOS Keychain,
