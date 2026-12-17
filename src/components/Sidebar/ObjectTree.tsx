@@ -213,7 +213,10 @@ export const ObjectTree = memo(function ObjectTree({ onAddConnection, onCreateTa
   const openTab = useTabStore((s) => s.openTab);
   const [editingConn, setEditingConn] = useState<import("../../lib/tauri").ConnectionConfig | null>(null);
   const [duplicatingConn, setDuplicatingConn] = useState<import("../../lib/tauri").ConnectionConfig | null>(null);
-  const [connectingId, setConnectingId] = useState<string | null>(null);
+  const [connectingIds, setConnectingIds] = useState<ReadonlySet<string>>(() => new Set());
+  // Synchronous guard: state updates land a render later, so a fast double
+  // click on the same connection would otherwise start two connects.
+  const connectingIdsRef = useRef(new Set<string>());
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
   const [creatingFolder, setCreatingFolder] = useState(false);
   const [newFolderName, setNewFolderName] = useState("");
@@ -673,8 +676,9 @@ export const ObjectTree = memo(function ObjectTree({ onAddConnection, onCreateTa
     conn: import("../../lib/tauri").ConnectionConfig,
     opts?: { expand?: boolean },
   ) => {
-    if (connectingId) return;
-    setConnectingId(conn.id);
+    if (connectingIdsRef.current.has(conn.id)) return;
+    connectingIdsRef.current.add(conn.id);
+    setConnectingIds(new Set(connectingIdsRef.current));
     try {
       await connectTo(conn);
       openTab({
@@ -699,7 +703,8 @@ export const ObjectTree = memo(function ObjectTree({ onAddConnection, onCreateTa
       console.error("Connection failed:", e);
       if (!wasCancelledByUser(e)) addToast(formatConnectFailure(e, conn), "error");
     } finally {
-      setConnectingId(null);
+      connectingIdsRef.current.delete(conn.id);
+      setConnectingIds(new Set(connectingIdsRef.current));
     }
   };
 
@@ -1411,7 +1416,7 @@ export const ObjectTree = memo(function ObjectTree({ onAddConnection, onCreateTa
     pos: [number, number],
   ) => {
     const isActive = activeConnections.has(conn.id);
-    const isConn = connectingId === conn.id;
+    const isConn = connectingIds.has(conn.id);
     const name = conn.name || conn.database;
     const node: TreeNode = {
       id: conn.id,

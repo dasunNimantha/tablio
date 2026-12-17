@@ -237,6 +237,9 @@ const REFRESH_OPTIONS = [
   { label: "5m", value: 300 },
 ];
 
+/** Search-match row index for a column-name match (no cell to show). */
+const COLUMN_MATCH_ROW = -1;
+
 export function DataGrid({
   tabId,
   connectionId,
@@ -548,6 +551,13 @@ export function DataGrid({
     if (!searchQuery || !data) return [];
     const q = searchQuery.toLowerCase();
     const matches: { rowIndex: number; colId: string }[] = [];
+    // Column names come first. They use rowIndex -1: there is no cell to
+    // show, only a header to highlight and scroll to.
+    for (const c of visibleIndices) {
+      if (data.columns[c].name.toLowerCase().includes(q)) {
+        matches.push({ rowIndex: COLUMN_MATCH_ROW, colId: colField(c) });
+      }
+    }
     // Only visible columns: a match in a hidden column can't be shown.
     for (let r = 0; r < editingRows.length; r++) {
       for (const c of visibleIndices) {
@@ -569,9 +579,12 @@ export function DataGrid({
     searchCurrentRef.current = match;
     const api = gridApiRef.current;
     if (!api) return;
-    api.ensureIndexVisible(match.rowIndex, "middle");
+    // Scroll only, never focus a cell: focus has to stay in the search box
+    // while the user is still typing.
+    if (match.rowIndex !== COLUMN_MATCH_ROW) api.ensureIndexVisible(match.rowIndex, "middle");
     api.ensureColumnVisible(match.colId);
     api.refreshCells();
+    api.refreshHeader();
   }, [searchMatches]);
 
   useEffect(() => {
@@ -599,6 +612,7 @@ export function DataGrid({
     searchQueryRef.current = searchQuery;
     if (!gridApiRef.current) return;
     gridApiRef.current.refreshCells();
+    gridApiRef.current.refreshHeader();
   }, [searchQuery]);
 
   const totalPages = data ? Math.ceil(data.total_rows / PAGE_SIZE) : 0;
@@ -767,6 +781,14 @@ export function DataGrid({
         headerName: col.name,
         headerTooltip: `${col.name} (${col.data_type})`,
         headerComponent: DataTypeHeader,
+        headerClass: () => {
+          const q = searchQueryRef.current.toLowerCase();
+          if (!q || !col.name.toLowerCase().includes(q)) return "";
+          const cur = searchCurrentRef.current;
+          return cur?.rowIndex === COLUMN_MATCH_ROW && cur.colId === field
+            ? "header-search-match header-search-current"
+            : "header-search-match";
+        },
         headerComponentParams: {
           dataType: col.data_type,
           isPk: col.is_primary_key,
@@ -1592,7 +1614,7 @@ export function DataGrid({
           <input
             ref={searchInputRef}
             className="grid-search-input"
-            placeholder="Search values in visible columns..."
+            placeholder="Search column names and values..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             onKeyDown={(e) => {
