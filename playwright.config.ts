@@ -4,6 +4,10 @@ export default defineConfig({
   testDir: "e2e",
   timeout: 30_000,
   retries: 1,
+  // Tests are independent, so spread them per test, not per file. CI
+  // runners have 4 cores; Playwright would otherwise use only half.
+  fullyParallel: true,
+  workers: process.env.CI ? 4 : undefined,
   use: {
     baseURL: "http://localhost:1420",
     headless: true,
@@ -11,7 +15,9 @@ export default defineConfig({
     screenshot: "only-on-failure",
   },
   webServer: {
-    command: "npm run dev",
+    // CI tests the production build (`npm run build` first); local runs keep
+    // the dev server so changes show up without rebuilding.
+    command: process.env.E2E_PREVIEW ? "npx vite preview --port 1420 --strictPort" : "npm run dev",
     url: "http://localhost:1420",
     reuseExistingServer: !process.env.CI,
     timeout: 15_000,
