@@ -231,6 +231,17 @@ export const useConnectionStore = create<ConnectionState>((set, get) => ({
   },
 }));
 
+/** Connections can open in parallel, but the passphrase and host-key
+ *  dialogs each hold one prompt at a time: a second prompt would replace the
+ *  first and leave its connect waiting forever. Prompts take turns instead. */
+let promptQueue: Promise<unknown> = Promise.resolve();
+
+function oneAtATime<T>(showPrompt: () => Promise<T>): Promise<T> {
+  const turn = promptQueue.then(showPrompt, showPrompt);
+  promptQueue = turn.catch(() => undefined);
+  return turn;
+}
+
 /**
  * Surface the passphrase prompt for SSH identity-file connections that
  * opted out of persisting the passphrase, and return a config with the
@@ -251,7 +262,7 @@ export async function resolveSshPassphrase(
     return config;
   }
   const isPassword = method === "password";
-  const passphrase = await new Promise<string>((resolve, reject) => {
+  const passphrase = await oneAtATime(() => new Promise<string>((resolve, reject) => {
     useConnectionStore.setState({
       pendingPassphrasePrompt: {
         connectionName: config.name,
@@ -270,7 +281,7 @@ export async function resolveSshPassphrase(
         },
       },
     });
-  });
+  }));
   return {
     ...config,
     ssh_password: passphrase,
@@ -313,7 +324,7 @@ export async function withHostKeyMismatchRetry<T>(
   } catch (err) {
     const mismatch = parseSshHostKeyMismatch(err);
     if (!mismatch) throw err;
-    const forgetAndRetry = await new Promise<boolean>((resolve) => {
+    const forgetAndRetry = await oneAtATime(() => new Promise<boolean>((resolve) => {
       useConnectionStore.setState({
         pendingHostKeyMismatch: {
           connectionName,
@@ -324,7 +335,7 @@ export async function withHostKeyMismatchRetry<T>(
           },
         },
       });
-    });
+    }));
     if (!forgetAndRetry) {
       cancelledErrors.add(err);
       throw err;
