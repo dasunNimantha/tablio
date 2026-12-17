@@ -1216,7 +1216,13 @@ export function ConnectionDialog({ onClose, editConfig, duplicate }: Props) {
     }
   }, [activeSection, dialogSections]);
 
+  // Leaving a field shows its error only once the user has edited it.
+  // Otherwise the name field, focused on open, flagged itself on the first
+  // click elsewhere, and the error line shifted the layout between mouse
+  // down and up, so that click was lost. Saving still shows every error.
+  const editedFieldsRef = useRef(new Set<keyof ConnectionConfig>());
   const touchField = (field: ValidationField) => {
+    if (!editedFieldsRef.current.has(field)) return;
     setTouched((prev) => (prev[field] ? prev : { ...prev, [field]: true }));
   };
 
@@ -1224,6 +1230,7 @@ export function ConnectionDialog({ onClose, editConfig, duplicate }: Props) {
     showValidation || touched[field] ? validationErrors[field] : undefined;
 
   const updateField = <K extends keyof ConnectionConfig>(field: K, value: ConnectionConfig[K]) => {
+    editedFieldsRef.current.add(field);
     setForm((prev) => ({ ...prev, [field]: value }));
     setTestResult(null);
     setTestError("");
