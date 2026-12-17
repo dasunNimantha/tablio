@@ -999,8 +999,14 @@ jobs:
       - name: Install Playwright browsers
         run: npx playwright install --with-deps chromium
 
+      - name: Build frontend
+        run: npm run build
+
       - name: Run E2E tests
         run: npx playwright test --shard=${{ matrix.shard }}/4
+        env:
+          # Test the production build through `vite preview`, not the dev server.
+          E2E_PREVIEW: "1"
 
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
