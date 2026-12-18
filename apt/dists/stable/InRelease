@@ -8,27 +8,27 @@ Codename: stable
 Architectures: amd64
 Components: main
 Description: Tablio APT repository
-Date: Thu, 26 Nov 2026 18:02:51 +0000
+Date: Fri, 18 Dec 2026 11:45:36 +0000
 MD5Sum:
- 81e8de394099704193736b55d7be4511              171 Release
- 473ddc9c4039b3345f786a03040cfa8e            12650 main/binary-amd64/Packages
- a0468cfb3187cb0f9dde6b835e23154d             3588 main/binary-amd64/Packages.gz
+ 587d1604dd92926271b33ddec08f3793              171 Release
+ 6830f93cd0bad3a4b6e4c7e17e573aac            13045 main/binary-amd64/Packages
+ 632d5e167abe67370d36686d9b75e100             3691 main/binary-amd64/Packages.gz
 SHA1:
- 676081cae3f4607690ff9e897dfff764ad43b696              171 Release
- 6976506f9f141862f9553e4cc1213655ab79c4e4            12650 main/binary-amd64/Packages
- a7a12c71b9fa9567ed3b3e7abfe5c5706efdc8df             3588 main/binary-amd64/Packages.gz
+ 126bef2d990f42061778749a065f3148f66558f0              171 Release
+ 5ae59b3ede1074e1d26745d936006490e043ca48            13045 main/binary-amd64/Packages
+ 38ded2b084d5b2cf581ffe232847bc2a1ac5f9c2             3691 main/binary-amd64/Packages.gz
 SHA256:
- 981b3f5b0753b588bd9035bc75a2a42304b4373277e8cecac8f30087626d67b8              171 Release
- aaaf423969bda3c23b3af181508604f5ee676b294636be67c22eac6296234a5a            12650 main/binary-amd64/Packages
- 2fb6bb7d695be73eee3516a01aaaee0216ae19fd72b4fb3a3174330ddbd282ac             3588 main/binary-amd64/Packages.gz
+ f05db64bd7cb13e76a08265c8e00573f03ae0f28385356525d72c0bfecba8df8              171 Release
+ d1cd88c8738b0afd08206fbacdac920f17027d6a122836b986f0a81d1b04e477            13045 main/binary-amd64/Packages
+ 245788dfd05a0fca17b846366276bf14b75333e9249a9f5488a990036af42e2f             3691 main/binary-amd64/Packages.gz
 SHA512:
- ff2cd74210ef202f3b02aa2b32a0be0035356054c66262a44d7200f1558c8474eeeae21d10ee81db058d88d51c5cfe44027f2496d74d1bc5a8308a2d89ffb604              171 Release
- f0310e6bcc1f60eb12e442366e955e8b376863cea1b66d32ddb4cfc6b8b0ccae5838ab1e044758f87a4164249cb66e30e3a5d4a6d9e54616ba25f21e84934036            12650 main/binary-amd64/Packages
- 7bb950b43abd9ebc4e3689415c34ec440bcf71eb21a2fd0125c27cc5c3fa25d0834abd2c169ec0dda002683547d445e515c89cdb87b70899b32f5e5bb27364e3             3588 main/binary-amd64/Packages.gz
+ 2b4a6eacf3ce4fe88e4898b8668b76886a32df08b60ff7b5332971f0fb31ce3134969f5fc4922828609cf72e2aff198d8ff78d55dbc5905914eff64a1b2d11fb              171 Release
+ dc1ae5c35cac6bd596d87af214b5504323d2e8510c8828dc9328a0d5b62abf855bacec212c8eb21035f99eede508342542c209f50be5bcb4485e47d540fff541            13045 main/binary-amd64/Packages
+ 6e8e7e9fac36d276870dc60c42eab53d85da8b2e5d1f38af72db2c6ca7a6a82cb9742b728aff94ec8f1cba67d0d0c63ddd9d5230bb4b86229b4b472d85384521             3691 main/binary-amd64/Packages.gz
 -----BEGIN PGP SIGNATURE-----
 
-iHUEARYKAB0WIQT5yxjUytMSkSNF5aszsmWK21FtiQUCawh0TQAKCRAzsmWK21Ft
-ibZ9AP4h+SRUiIspdGg+RcqAKFELvNKuVkYnR3mcOdxItX39IQD/Ul9Crkm8yx/F
-6/zv9TdDNzNWAcFGXjvLuBrE+4JBYws=
-=MxnZ
+iHUEARYKAB0WIQT5yxjUytMSkSNF5aszsmWK21FtiQUCayUc4gAKCRAzsmWK21Ft
+iTtrAP9UOUExf3Aa11hHMKlJH6WHlpjqlz0MJFzJC0MjpWjTFQEAni1dWAn0A4JM
+vpiCasppA8tGP8NK2xmfDSXRZ05osgE=
+=xsnu
 -----END PGP SIGNATURE-----

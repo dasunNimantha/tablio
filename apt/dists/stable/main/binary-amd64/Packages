@@ -478,3 +478,18 @@ Priority: optional
 Description: (none)
  (none)
 
+Package: tablio
+Version: 0.5.8
+Architecture: amd64
+Maintainer: tablio
+Installed-Size: 60857
+Depends: libwebkit2gtk-4.1-0, libgtk-3-0
+Filename: pool/Tablio_0.5.8_amd64.deb
+Size: 26056770
+MD5sum: 095c602185c563e893505aecce3511f1
+SHA1: 9a169ef42ee288b585df86430a3fec083092d17b
+SHA256: c08edcc66a674301e19cf4db613616df0d1b710f66b21af84fda420bcc8d180f
+Priority: optional
+Description: (none)
+ (none)
+
