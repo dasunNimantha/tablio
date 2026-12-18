@@ -46,7 +46,7 @@
     "vitest": "^5.0.0"
   },
   "overrides": {
-    "dompurify": "^3.4.0"
+    "dompurify": "^3.5.1"
   },
-  "//overrides": "dompurify is forced to >=3.4.0 transitively (monaco-editor pins 3.2.7) to close 8 medium GHSA alerts (XSS / prototype-pollution / sanitizer bypass family). DOMPurify.sanitize() is API-stable across 3.x, so monaco's usage is unaffected."
+  "//overrides": "dompurify is forced to >=3.5.1 transitively (monaco-editor pins 3.2.7) to close the GHSA sanitizer-bypass family, most recently GHSA-qm7q-q8h9-jg8q and GHSA-hrxw-jjj6-2g2j (<=3.4.18). DOMPurify.sanitize() is API-stable across 3.x, so monaco's usage is unaffected."
 }
