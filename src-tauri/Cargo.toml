@@ -101,7 +101,3 @@ proptest = "1"
 # Reads worksheet XML (column widths) back in export tests; same version
 # and features calamine already pulls in.
 zip = { version = "9", default-features = false, features = ["deflate"] }
-
-# sqlx-core with TCP_NODELAY on its sockets; see vendor/sqlx-core/TABLIO_PATCH.md.
-[patch.crates-io]
-sqlx-core = { path = "vendor/sqlx-core" }
