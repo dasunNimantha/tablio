@@ -27,14 +27,14 @@
 
 ## Why Tablio?
 
-Most database GUIs are either bloated, expensive, or locked to a single engine. Tablio is a free, lightweight, native desktop application that connects to PostgreSQL, MySQL, MariaDB, SQL Server, CockroachDB, TiDB, SQLite, and Cassandra/ScyllaDB through a single unified interface. Built with Rust and React for speed and reliability.
+Most database GUIs are either bloated, expensive, or locked to a single engine. Tablio is a free, lightweight, native desktop application that connects to PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, CockroachDB, TiDB, SQLite, and Cassandra/ScyllaDB through a single unified interface. Built with Rust and React for speed and reliability.
 
 ---
 
 ## Features
 
 ### Multi-Database Support
-Connect to PostgreSQL, MySQL, MariaDB, SQL Server, CockroachDB, TiDB, SQLite, and Cassandra/ScyllaDB from one application. Each database has a dedicated driver with engine-specific optimizations. Save, organize, and color-code your connections. Supports SSL/TLS with configurable certificate validation and SSH tunnels with password / identity-file / agent auth, host-key fingerprint confirmation, persistent known-hosts, and `~/.ssh/config` import.
+Connect to PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, CockroachDB, TiDB, SQLite, and Cassandra/ScyllaDB from one application. Oracle uses Oracle's pure-Rust thin driver ([rust-oracledb](https://github.com/oracle/rust-oracledb)), so no Instant Client is needed; enter the service name (or a full connect descriptor) in the Service name field. Each database has a dedicated driver with engine-specific optimizations. Save, organize, and color-code your connections. Supports SSL/TLS with configurable certificate validation and SSH tunnels with password / identity-file / agent auth, host-key fingerprint confirmation, persistent known-hosts, and `~/.ssh/config` import.
 
 ### Data Browsing and Inline Editing
 - Paginated, sortable, and filterable data grid powered by AG Grid
@@ -178,6 +178,7 @@ TEST_MARIADB_URL="mysql://user:pass@localhost:3307/testdb" \
 TEST_COCKROACHDB_URL="postgres://root@localhost:26257/testdb?sslmode=disable" \
 TEST_TIDB_URL="mysql://root@localhost:4000/testdb" \
 TEST_MSSQL_URL="mssql://sa:Password@localhost:1433/testdb" \
+TEST_ORACLE_URL="oracle://TABLIO:Tablio123@localhost:1521/FREEPDB1" \
 TEST_CASSANDRA_HOST="127.0.0.1" TEST_CASSANDRA_PORT="9042" \
 cargo test
 ```

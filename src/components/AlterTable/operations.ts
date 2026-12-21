@@ -8,7 +8,7 @@
 
 import { AlterTableOperation, ColumnInfo } from "../../lib/tauri";
 import { columnTypesFor } from "../../lib/columnTypes";
-import { quoteIdent, type DbType } from "../../lib/sqlDialect";
+import { newObjectName, quoteIdent, type DbType } from "../../lib/sqlDialect";
 
 /**
  * Catalog of canonical PostgreSQL data types. Kept for callers that
@@ -121,21 +121,26 @@ export function generatePreviewSql(
 ): string {
   const parts: string[] = [];
   const q = (name: string) => quoteIdent(dbType, name);
+  // Names the operation creates (as opposed to existing ones it refers to).
+  const qn = (name: string) => q(newObjectName(dbType, name));
   const qualify = (t: string) => (dbType === "sqlite" ? q(t) : `${q(schema)}.${q(t)}`);
-  // SQL Server and CQL spell it `ADD <col>`, everyone else `ADD COLUMN`.
-  const addKw = dbType === "mssql" || dbType === "cassandra" ? "ADD" : "ADD COLUMN";
+  // SQL Server, Oracle and CQL spell it `ADD <col>`, everyone else `ADD COLUMN`.
+  const addKw =
+    dbType === "mssql" || dbType === "cassandra" || dbType === "oracle" ? "ADD" : "ADD COLUMN";
+  // Oracle changes a column with `MODIFY (col ...)` rather than `ALTER COLUMN`.
+  const isOracle = dbType === "oracle";
   let currentQual = qualify(tableName);
 
   if (tableNameNew && tableNameNew !== tableName) {
-    parts.push(`ALTER TABLE ${currentQual} RENAME TO ${q(tableNameNew)};`);
-    currentQual = qualify(tableNameNew);
+    parts.push(`ALTER TABLE ${currentQual} RENAME TO ${qn(tableNameNew)};`);
+    currentQual = qualify(newObjectName(dbType, tableNameNew));
   }
 
   for (const op of operations) {
     switch (op.op) {
       case "add_column":
         if (op.column) {
-          let def = `${q(op.column.name)} ${op.column.data_type}`;
+          let def = `${qn(op.column.name)} ${op.column.data_type}`;
           if (!op.column.is_nullable) def += " NOT NULL";
           if (op.column.default_value) def += ` DEFAULT ${op.column.default_value}`;
           parts.push(`ALTER TABLE ${currentQual} ${addKw} ${def};`);
@@ -149,19 +154,25 @@ export function generatePreviewSql(
       case "rename_column":
         if (op.old_name && op.new_name) {
           parts.push(
-            `ALTER TABLE ${currentQual} RENAME COLUMN ${q(op.old_name)} TO ${q(op.new_name)};`,
+            `ALTER TABLE ${currentQual} RENAME COLUMN ${q(op.old_name)} TO ${qn(op.new_name)};`,
           );
         }
         break;
       case "change_type":
         if (op.column_name && op.new_type) {
           parts.push(
-            `ALTER TABLE ${currentQual} ALTER COLUMN ${q(op.column_name)} TYPE ${op.new_type};`,
+            isOracle
+              ? `ALTER TABLE ${currentQual} MODIFY (${q(op.column_name)} ${op.new_type});`
+              : `ALTER TABLE ${currentQual} ALTER COLUMN ${q(op.column_name)} TYPE ${op.new_type};`,
           );
         }
         break;
       case "set_nullable":
-        if (op.column_name && op.nullable !== undefined) {
+        if (op.column_name && op.nullable !== undefined && isOracle) {
+          parts.push(
+            `ALTER TABLE ${currentQual} MODIFY (${q(op.column_name)} ${op.nullable ? "NULL" : "NOT NULL"});`,
+          );
+        } else if (op.column_name && op.nullable !== undefined) {
           const action = op.nullable ? "DROP NOT NULL" : "SET NOT NULL";
           parts.push(
             `ALTER TABLE ${currentQual} ALTER COLUMN ${q(op.column_name)} ${action};`,
@@ -169,7 +180,13 @@ export function generatePreviewSql(
         }
         break;
       case "set_default":
-        if (op.column_name) {
+        if (op.column_name && isOracle) {
+          const def =
+            op.default_value !== null && op.default_value !== undefined && op.default_value !== ""
+              ? op.default_value
+              : "NULL";
+          parts.push(`ALTER TABLE ${currentQual} MODIFY (${q(op.column_name)} DEFAULT ${def});`);
+        } else if (op.column_name) {
           const def =
             op.default_value !== null && op.default_value !== undefined
               ? `SET DEFAULT ${op.default_value}`
@@ -184,7 +201,7 @@ export function generatePreviewSql(
 
   for (const col of pendingNewColumns) {
     if (!col.name.trim()) continue;
-    let def = `${q(col.name)} ${col.data_type}`;
+    let def = `${qn(col.name)} ${col.data_type}`;
     if (!col.is_nullable) def += " NOT NULL";
     if (col.default_value) def += ` DEFAULT ${col.default_value}`;
     parts.push(`ALTER TABLE ${currentQual} ${addKw} ${def};`);

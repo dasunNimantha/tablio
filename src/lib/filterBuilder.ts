@@ -25,7 +25,8 @@ export const NO_VALUE_OPS = ["IS NULL", "IS NOT NULL"];
 // NUMERIC/DECIMAL columns.
 const DECIMAL_LITERAL = /^-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?$/;
 
-const NUMERIC_TYPE_RE = /int|float|double|decimal|numeric|real|serial/i;
+// `number` covers Oracle NUMBER(p,s).
+const NUMERIC_TYPE_RE = /int|float|double|decimal|numeric|real|serial|number/i;
 
 /**
  * Builds a SQL WHERE clause from conditions and column metadata.

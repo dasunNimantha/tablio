@@ -148,6 +148,8 @@ pub enum SqlExportDialect {
     /// SQL Server: `[ident]`, `N'...'` strings.
     Mssql,
     Cassandra,
+    /// Oracle: `"ident"`, standard strings, `HEXTORAW('..')` binary.
+    Oracle,
 }
 
 impl SqlExportDialect {
@@ -159,6 +161,7 @@ impl SqlExportDialect {
             DbType::Sqlite => Self::Sqlite,
             DbType::Mssql => Self::Mssql,
             DbType::Cassandra => Self::Cassandra,
+            DbType::Oracle => Self::Oracle,
         }
     }
 
@@ -184,6 +187,7 @@ impl SqlExportDialect {
         match self {
             Self::Postgres => format!("'\\x{hex}'::bytea"),
             Self::Mssql | Self::Cassandra => format!("0x{hex}"),
+            Self::Oracle => format!("HEXTORAW('{hex}')"),
             Self::Standard | Self::MySql | Self::Sqlite => format!("X'{hex}'"),
         }
     }
@@ -269,6 +273,9 @@ pub fn is_binary_type(data_type: &str) -> bool {
             | "binary"
             | "varbinary"
             | "image"
+            // Oracle
+            | "raw"
+            | "long raw"
     )
 }
 
@@ -370,6 +377,10 @@ fn qualified_table(dialect: SqlExportDialect, schema: Option<&str>, table_name: 
 fn sql_literal(dialect: SqlExportDialect, kind: SqlColumnKind, v: &Value) -> String {
     match v {
         Value::Null => "NULL".to_string(),
+        // Oracle has no boolean literals before 23ai.
+        Value::Bool(b) if dialect == SqlExportDialect::Oracle => {
+            if *b { "1" } else { "0" }.to_string()
+        }
         Value::Bool(b) => b.to_string(),
         Value::Number(n) => n.to_string(),
         Value::String(s) if kind == SqlColumnKind::Numeric && is_numeric_literal(s) => s.clone(),
@@ -1806,6 +1817,7 @@ mod tests {
                     SqlExportDialect::Sqlite,
                     SqlExportDialect::Mssql,
                     SqlExportDialect::Cassandra,
+                    SqlExportDialect::Oracle,
                 ] {
                     for schema in [None, Some("my schema")] {
                         let format = TextFormat::Sql {

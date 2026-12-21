@@ -338,3 +338,40 @@ describe("generatePreviewSql dialect quoting", () => {
     );
   });
 });
+
+describe("generatePreviewSql for Oracle", () => {
+  it("uses ADD and MODIFY instead of ADD COLUMN / ALTER COLUMN", () => {
+    const sql = generatePreviewSql(
+      "HR",
+      "EMP",
+      null,
+      [
+        { op: "change_type", column_name: "NAME", new_type: "VARCHAR2(200)" },
+        { op: "set_nullable", column_name: "NAME", nullable: false },
+        { op: "set_default", column_name: "NAME", default_value: "'x'" },
+        { op: "set_default", column_name: "AGE", default_value: null },
+      ] as AlterTableOperation[],
+      [{ name: "NOTES", data_type: "CLOB", is_nullable: true, default_value: "" } as PendingNewColumn],
+      "oracle",
+    );
+    expect(sql).toContain(`ALTER TABLE "HR"."EMP" MODIFY ("NAME" VARCHAR2(200));`);
+    expect(sql).toContain(`ALTER TABLE "HR"."EMP" MODIFY ("NAME" NOT NULL);`);
+    expect(sql).toContain(`ALTER TABLE "HR"."EMP" MODIFY ("NAME" DEFAULT 'x');`);
+    expect(sql).toContain(`ALTER TABLE "HR"."EMP" MODIFY ("AGE" DEFAULT NULL);`);
+    expect(sql).toContain(`ALTER TABLE "HR"."EMP" ADD "NOTES" CLOB;`);
+  });
+
+  it("shows new plain names in uppercase, as Oracle stores them", () => {
+    const sql = generatePreviewSql(
+      "HR",
+      "EMP",
+      "staff",
+      [{ op: "rename_column", old_name: "NAME", new_name: "full_name" }] as AlterTableOperation[],
+      [{ name: "notes", data_type: "CLOB", is_nullable: true, default_value: "" } as PendingNewColumn],
+      "oracle",
+    );
+    expect(sql).toContain(`ALTER TABLE "HR"."EMP" RENAME TO "STAFF";`);
+    expect(sql).toContain(`ALTER TABLE "HR"."STAFF" RENAME COLUMN "NAME" TO "FULL_NAME";`);
+    expect(sql).toContain(`ALTER TABLE "HR"."STAFF" ADD "NOTES" CLOB;`);
+  });
+});

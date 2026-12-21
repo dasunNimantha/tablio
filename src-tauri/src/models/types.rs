@@ -13,6 +13,7 @@ pub enum DbType {
     Tidb,
     Cassandra,
     Mssql,
+    Oracle,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -699,6 +700,10 @@ mod tests {
             r#""cassandra""#
         );
         assert_eq!(serde_json::to_string(&DbType::Mssql).unwrap(), r#""mssql""#);
+        assert_eq!(
+            serde_json::to_string(&DbType::Oracle).unwrap(),
+            r#""oracle""#
+        );
     }
 
     #[test]
@@ -717,11 +722,13 @@ mod tests {
         matches!(ca, DbType::Cassandra);
         let ms: DbType = serde_json::from_str(r#""mssql""#).unwrap();
         matches!(ms, DbType::Mssql);
+        let or: DbType = serde_json::from_str(r#""oracle""#).unwrap();
+        assert!(matches!(or, DbType::Oracle));
     }
 
     #[test]
     fn db_type_rejects_unknown() {
-        let r: Result<DbType, _> = serde_json::from_str(r#""oracle""#);
+        let r: Result<DbType, _> = serde_json::from_str(r#""db2""#);
         assert!(r.is_err());
     }
 

@@ -432,6 +432,7 @@ pub async fn backup_database(
             .map(|_| format!("Backup completed: {}", request.output_path)),
         DbType::Cassandra => Err("Backup is not supported for Cassandra/ScyllaDB".to_string()),
         DbType::Mssql => Err("Backup is not supported for Microsoft SQL Server".to_string()),
+        DbType::Oracle => Err("Backup is not supported for Oracle".to_string()),
     }
 }
 
@@ -453,6 +454,7 @@ pub async fn restore_database(
         DbType::Sqlite => restore_sqlite(&pool, &config, Path::new(&request.input_path)).await,
         DbType::Cassandra => Err("Restore is not supported for Cassandra/ScyllaDB".to_string()),
         DbType::Mssql => Err("Restore is not supported for Microsoft SQL Server".to_string()),
+        DbType::Oracle => Err("Restore is not supported for Oracle".to_string()),
     }
 }
 
