@@ -203,11 +203,25 @@ pub enum SqlColumnKind {
     /// Values the drivers render as hex text (`0x..`, `X'..'`, `\x..`)
     /// are written as the dialect's binary literal.
     Binary,
+    /// Dates and times. Most engines read them from plain strings; Oracle
+    /// needs an explicit format, or it depends on the session's settings.
+    Date,
+    Timestamp,
+    TimestampTz,
 }
 
 impl SqlColumnKind {
     pub fn for_type(data_type: &str) -> Self {
-        if is_binary_type(data_type) {
+        let lower = data_type.trim().to_ascii_lowercase();
+        if lower == "date" {
+            Self::Date
+        } else if lower.starts_with("timestamp") {
+            if lower.contains("time zone") && !lower.contains("local time zone") {
+                Self::TimestampTz
+            } else {
+                Self::Timestamp
+            }
+        } else if is_binary_type(data_type) {
             Self::Binary
         } else if is_numeric_type(data_type) {
             Self::Numeric
@@ -388,6 +402,15 @@ fn sql_literal(dialect: SqlExportDialect, kind: SqlColumnKind, v: &Value) -> Str
             Some(hex) => dialect.binary(hex),
             None => dialect.string(s),
         },
+        Value::String(s) if dialect == SqlExportDialect::Oracle => {
+            let data_type = match kind {
+                SqlColumnKind::Date => "DATE",
+                SqlColumnKind::Timestamp => "TIMESTAMP",
+                SqlColumnKind::TimestampTz => "TIMESTAMP WITH TIME ZONE",
+                _ => "",
+            };
+            crate::db::oracle::datetime_literal(data_type, s).unwrap_or_else(|| dialect.string(s))
+        }
         Value::String(s) => dialect.string(s),
         _ => dialect.string(&v.to_string()),
     }
@@ -1674,6 +1697,42 @@ mod tests {
             &row("zz"),
         );
         assert!(odd.contains(", 'zz', "), "{odd}");
+    }
+
+    #[test]
+    fn oracle_sql_export_writes_dates_with_a_format_mask() {
+        let cols: Vec<String> = ["D", "T", "Z", "L", "S"].map(String::from).to_vec();
+        let kinds = [
+            "DATE",
+            "TIMESTAMP(6)",
+            "TIMESTAMP(6) WITH TIME ZONE",
+            "TIMESTAMP(6) WITH LOCAL TIME ZONE",
+            "VARCHAR2(20)",
+        ]
+        .map(SqlColumnKind::for_type);
+        let rows = vec![[
+            "2024-01-02 03:04:05",
+            "2024-01-02 03:04:05.5",
+            "2024-01-02 03:04:05 +00:00",
+            "2024-01-02 03:04:05",
+            "2024-01-02 03:04:05",
+        ]
+        .map(|s| Value::String(s.into()))
+        .to_vec()];
+        let sql = |dialect| to_sql_inserts_for(dialect, None, "T", &cols, &kinds, &rows);
+        assert_eq!(
+            sql(SqlExportDialect::Oracle),
+            "INSERT INTO \"T\" (\"D\", \"T\", \"Z\", \"L\", \"S\") VALUES (\
+             TO_DATE('2024-01-02 03:04:05', 'YYYY-MM-DD HH24:MI:SS'), \
+             TO_TIMESTAMP('2024-01-02 03:04:05.5', 'YYYY-MM-DD HH24:MI:SS.FF'), \
+             TO_TIMESTAMP_TZ('2024-01-02 03:04:05.0 +00:00', 'YYYY-MM-DD HH24:MI:SS.FF TZH:TZM'), \
+             TO_TIMESTAMP('2024-01-02 03:04:05.0', 'YYYY-MM-DD HH24:MI:SS.FF'), \
+             '2024-01-02 03:04:05');\n"
+        );
+        // Other engines keep plain strings.
+        assert!(sql(SqlExportDialect::Postgres).contains(
+            "VALUES ('2024-01-02 03:04:05', '2024-01-02 03:04:05.5', '2024-01-02 03:04:05 +00:00'"
+        ));
     }
 
     #[test]

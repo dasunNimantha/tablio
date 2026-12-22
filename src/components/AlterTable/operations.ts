@@ -110,6 +110,10 @@ export function applyOperations(
  * omitted); the actual server-side execution goes through the
  * engine-specific code path in the Rust backend, so this preview is
  * informational only.
+ *
+ * `columns` are the table's current columns. Oracle rejects setting the
+ * nullability a column already has, so the backend skips that change;
+ * with `columns` given the preview leaves it out too.
  */
 export function generatePreviewSql(
   schema: string,
@@ -118,6 +122,7 @@ export function generatePreviewSql(
   operations: AlterTableOperation[],
   pendingNewColumns: PendingNewColumn[],
   dbType?: DbType,
+  columns: ColumnInfo[] = [],
 ): string {
   const parts: string[] = [];
   const q = (name: string) => quoteIdent(dbType, name);
@@ -129,6 +134,17 @@ export function generatePreviewSql(
     dbType === "mssql" || dbType === "cassandra" || dbType === "oracle" ? "ADD" : "ADD COLUMN";
   // Oracle changes a column with `MODIFY (col ...)` rather than `ALTER COLUMN`.
   const isOracle = dbType === "oracle";
+  const columnDef = (col: { name: string; data_type: string; is_nullable: boolean; default_value?: string | null }) => {
+    const notNull = col.is_nullable ? "" : " NOT NULL";
+    const def = col.default_value ? ` DEFAULT ${col.default_value}` : "";
+    // Oracle only accepts DEFAULT before NOT NULL.
+    return `${qn(col.name)} ${col.data_type}${isOracle ? def + notNull : notNull + def}`;
+  };
+  // Operations name a renamed column by its new name.
+  const currentColumn = (name: string) => {
+    const rename = operations.find((o) => o.op === "rename_column" && o.new_name === name);
+    return columns.find((c) => c.name === (rename?.old_name ?? name));
+  };
   let currentQual = qualify(tableName);
 
   if (tableNameNew && tableNameNew !== tableName) {
@@ -140,10 +156,7 @@ export function generatePreviewSql(
     switch (op.op) {
       case "add_column":
         if (op.column) {
-          let def = `${qn(op.column.name)} ${op.column.data_type}`;
-          if (!op.column.is_nullable) def += " NOT NULL";
-          if (op.column.default_value) def += ` DEFAULT ${op.column.default_value}`;
-          parts.push(`ALTER TABLE ${currentQual} ${addKw} ${def};`);
+          parts.push(`ALTER TABLE ${currentQual} ${addKw} ${columnDef(op.column)};`);
         }
         break;
       case "drop_column":
@@ -169,6 +182,7 @@ export function generatePreviewSql(
         break;
       case "set_nullable":
         if (op.column_name && op.nullable !== undefined && isOracle) {
+          if (currentColumn(op.column_name)?.is_nullable === op.nullable) break;
           parts.push(
             `ALTER TABLE ${currentQual} MODIFY (${q(op.column_name)} ${op.nullable ? "NULL" : "NOT NULL"});`,
           );
@@ -201,10 +215,7 @@ export function generatePreviewSql(
 
   for (const col of pendingNewColumns) {
     if (!col.name.trim()) continue;
-    let def = `${qn(col.name)} ${col.data_type}`;
-    if (!col.is_nullable) def += " NOT NULL";
-    if (col.default_value) def += ` DEFAULT ${col.default_value}`;
-    parts.push(`ALTER TABLE ${currentQual} ${addKw} ${def};`);
+    parts.push(`ALTER TABLE ${currentQual} ${addKw} ${columnDef(col)};`);
   }
 
   return parts.length > 0 ? parts.join("\n") : "-- No changes";

@@ -259,6 +259,7 @@ export function AlterTableEditor({
     operations,
     pendingNewColumns,
     dbType,
+    columns,
   );
 
   const hasChanges =

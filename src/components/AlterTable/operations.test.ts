@@ -374,4 +374,37 @@ describe("generatePreviewSql for Oracle", () => {
     expect(sql).toContain(`ALTER TABLE "HR"."STAFF" RENAME COLUMN "NAME" TO "FULL_NAME";`);
     expect(sql).toContain(`ALTER TABLE "HR"."STAFF" ADD "NOTES" CLOB;`);
   });
+
+  it("puts DEFAULT before NOT NULL", () => {
+    const column = { name: "X", data_type: "NUMBER", is_nullable: false, default_value: "0" };
+    const sql = generatePreviewSql(
+      "HR",
+      "EMP",
+      null,
+      [{ op: "add_column", column: { ...column, is_primary_key: false } }] as AlterTableOperation[],
+      [{ ...column, name: "Y" }],
+      "oracle",
+    );
+    expect(sql).toBe(
+      `ALTER TABLE "HR"."EMP" ADD "X" NUMBER DEFAULT 0 NOT NULL;\n` +
+        `ALTER TABLE "HR"."EMP" ADD "Y" NUMBER DEFAULT 0 NOT NULL;`,
+    );
+  });
+
+  it("leaves out nullability changes the column already has", () => {
+    const columns = [
+      { name: "A", is_nullable: true },
+      { name: "B", is_nullable: true },
+    ] as ColumnInfo[];
+    const preview = (ops: unknown[]) =>
+      generatePreviewSql("HR", "EMP", null, ops as AlterTableOperation[], [], "oracle", columns);
+    expect(preview([{ op: "set_nullable", column_name: "A", nullable: true }])).toBe("-- No changes");
+    expect(preview([{ op: "set_nullable", column_name: "A", nullable: false }])).toContain("NOT NULL");
+    expect(
+      preview([
+        { op: "rename_column", old_name: "B", new_name: "C" },
+        { op: "set_nullable", column_name: "C", nullable: true },
+      ]),
+    ).toBe(`ALTER TABLE "HR"."EMP" RENAME COLUMN "B" TO "C";`);
+  });
 });

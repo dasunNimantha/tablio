@@ -24,7 +24,7 @@
 
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
-use oracledb::{Connection, JsonValue, Metadata, OracleTimestamp, Row};
+use oracledb::{Connection, JsonValue, Metadata, OracleTimestamp, Row, ToDbValue};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -259,40 +259,164 @@ fn typed_oracle_literal(data_type: Option<&str>, val: &Value) -> Result<String> 
                 .map_err(|e| anyhow!(e))?;
                 return Ok(format!("HEXTORAW('{}')", hex));
             }
-            if base == "DATE" {
-                if let Some(d) = parse_datetime_text(s) {
-                    return Ok(format!(
-                        "TO_DATE('{} {}', 'YYYY-MM-DD HH24:MI:SS')",
-                        d.date, d.time
-                    ));
-                }
-            }
-            if base == "TIMESTAMP" {
-                if let Some(d) = parse_datetime_text(s) {
-                    let frac = if d.fraction.is_empty() {
-                        "0".to_string()
-                    } else {
-                        d.fraction.clone()
-                    };
-                    // WITH LOCAL TIME ZONE values are shown (and so typed)
-                    // in session time, without a zone: plain TO_TIMESTAMP.
-                    if upper.contains("TIME ZONE") && !upper.contains("LOCAL TIME ZONE") {
-                        let zone = d.zone.clone().unwrap_or_else(|| "+00:00".to_string());
-                        return Ok(format!(
-                            "TO_TIMESTAMP_TZ('{} {}.{} {}', 'YYYY-MM-DD HH24:MI:SS.FF TZH:TZM')",
-                            d.date, d.time, frac, zone
-                        ));
-                    }
-                    return Ok(format!(
-                        "TO_TIMESTAMP('{} {}.{}', 'YYYY-MM-DD HH24:MI:SS.FF')",
-                        d.date, d.time, frac
-                    ));
-                }
+            if let Some(lit) = datetime_literal(t, s) {
+                return Ok(lit);
             }
         }
         _ => {}
     }
     Ok(json_to_oracle_literal(val))
+}
+
+/// `TO_DATE` / `TO_TIMESTAMP` / `TO_TIMESTAMP_TZ` with an explicit format
+/// mask, for date / time text going into a `DATE` or `TIMESTAMP` column.
+/// `None` for other column types and text that isn't a date.
+pub(crate) fn datetime_literal(data_type: &str, s: &str) -> Option<String> {
+    let base = base_type(data_type);
+    if base != "DATE" && base != "TIMESTAMP" {
+        return None;
+    }
+    let d = parse_datetime_text(s)?;
+    if base == "DATE" {
+        return Some(format!(
+            "TO_DATE('{} {}', 'YYYY-MM-DD HH24:MI:SS')",
+            d.date, d.time
+        ));
+    }
+    let frac = if d.fraction.is_empty() {
+        "0"
+    } else {
+        &d.fraction
+    };
+    let upper = data_type.to_ascii_uppercase();
+    // WITH LOCAL TIME ZONE values are shown (and so typed) in session
+    // time, without a zone: plain TO_TIMESTAMP.
+    if upper.contains("TIME ZONE") && !upper.contains("LOCAL TIME ZONE") {
+        return Some(format!(
+            "TO_TIMESTAMP_TZ('{} {}.{} {}', 'YYYY-MM-DD HH24:MI:SS.FF TZH:TZM')",
+            d.date,
+            d.time,
+            frac,
+            d.zone.as_deref().unwrap_or("+00:00")
+        ));
+    }
+    Some(format!(
+        "TO_TIMESTAMP('{} {}.{}', 'YYYY-MM-DD HH24:MI:SS.FF')",
+        d.date, d.time, frac
+    ))
+}
+
+/// Longest string literal Oracle SQL accepts, in bytes (ORA-01704 beyond).
+const MAX_LITERAL_BYTES: usize = 4000;
+
+/// A value too long for a SQL literal, sent as a bind variable instead.
+#[derive(Debug, Clone, PartialEq)]
+enum Bind {
+    Text(String),
+    Bytes(Vec<u8>),
+}
+
+/// A statement and the values of its `:1`, `:2`, ... placeholders.
+#[derive(Debug, Clone, PartialEq)]
+struct BoundSql {
+    sql: String,
+    binds: Vec<Bind>,
+}
+
+/// SQL for a value written to a column of type `data_type`: a literal
+/// ([`typed_oracle_literal`]), or a placeholder with the value added to
+/// `binds` when it is too long for one.
+fn value_sql(data_type: Option<&str>, val: &Value, binds: &mut Vec<Bind>) -> Result<String> {
+    let text = match val {
+        Value::String(s) => s.clone(),
+        Value::Array(_) | Value::Object(_) => val.to_string(),
+        _ => return typed_oracle_literal(data_type, val),
+    };
+    let is_binary = val.is_string()
+        && data_type.is_some_and(|t| {
+            matches!(base_type(t).as_str(), "RAW" | "BLOB")
+                || t.to_ascii_uppercase().starts_with("LONG RAW")
+        });
+    let bind = if is_binary {
+        let hex =
+            crate::util::values::binary_value_hex(&text, crate::util::values::HexDisplay::ZeroX)
+                .map_err(|e| anyhow!(e))?;
+        if hex.len() <= MAX_LITERAL_BYTES {
+            return typed_oracle_literal(data_type, val);
+        }
+        let bytes = (0..hex.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16))
+            .collect::<std::result::Result<Vec<u8>, _>>()?;
+        Bind::Bytes(bytes)
+    } else if text.len() <= MAX_LITERAL_BYTES {
+        return typed_oracle_literal(data_type, val);
+    } else {
+        Bind::Text(text)
+    };
+    binds.push(bind);
+    Ok(format!(":{}", binds.len()))
+}
+
+/// Rows sent per round trip by an import.
+const IMPORT_BATCH_ROWS: usize = 100;
+/// An import batch is also sent once its text reaches this size.
+const IMPORT_BATCH_BYTES: usize = 1_000_000;
+
+/// The statements that insert `rows` into `table` (already quoted).
+///
+/// Rows are grouped into PL/SQL blocks of plain `INSERT`s. `INSERT ALL`
+/// won't do: it is limited to 999 columns over all its rows, and gives
+/// every row the same generated identity / sequence value. (`VALUES
+/// (...), (...)` needs 23ai.) A row with bound values gets a statement
+/// of its own.
+fn import_statements(
+    table: &str,
+    columns: &[String],
+    col_types: &HashMap<String, String>,
+    rows: &[Vec<Value>],
+) -> Result<Vec<BoundSql>> {
+    fn flush(block: &mut String, count: &mut usize, out: &mut Vec<BoundSql>) {
+        if *count > 0 {
+            out.push(BoundSql {
+                sql: format!("BEGIN\n{}END;", block),
+                binds: Vec::new(),
+            });
+            block.clear();
+            *count = 0;
+        }
+    }
+
+    let cols = columns.iter().map(|c| qi(c)).collect::<Vec<_>>().join(", ");
+    let types: Vec<Option<&str>> = columns
+        .iter()
+        .map(|c| col_types.get(c).map(String::as_str))
+        .collect();
+    let mut out = Vec::new();
+    let (mut block, mut count) = (String::new(), 0usize);
+    for row in rows {
+        let mut binds = Vec::new();
+        let vals = row
+            .iter()
+            .enumerate()
+            .map(|(i, v)| value_sql(types.get(i).copied().flatten(), v, &mut binds))
+            .collect::<Result<Vec<_>>>()?
+            .join(", ");
+        let sql = format!("INSERT INTO {} ({}) VALUES ({})", table, cols, vals);
+        if !binds.is_empty() {
+            flush(&mut block, &mut count, &mut out);
+            out.push(BoundSql { sql, binds });
+            continue;
+        }
+        block.push_str(&sql);
+        block.push_str(";\n");
+        count += 1;
+        if count == IMPORT_BATCH_ROWS || block.len() >= IMPORT_BATCH_BYTES {
+            flush(&mut block, &mut count, &mut out);
+        }
+    }
+    flush(&mut block, &mut count, &mut out);
+    Ok(out)
 }
 
 // ---------------------------------------------------------------------------
@@ -431,6 +555,34 @@ fn select_all(conn: &Connection, sql: &str) -> Result<Grid> {
 
 fn exec(conn: &Connection, sql: &str) -> Result<u64> {
     Ok(conn.execute(sql, &[]).map_err(ora_err)?.rows_affected())
+}
+
+fn exec_bound(conn: &Connection, stmt: &BoundSql) -> Result<u64> {
+    let params: Vec<&dyn ToDbValue> = stmt
+        .binds
+        .iter()
+        .map(|b| match b {
+            Bind::Text(s) => s as &dyn ToDbValue,
+            Bind::Bytes(b) => b as &dyn ToDbValue,
+        })
+        .collect();
+    Ok(conn
+        .execute(&stmt.sql, &params)
+        .map_err(ora_err)?
+        .rows_affected())
+}
+
+/// Name the missing grant when a `V$` view can't be read.
+fn explain_missing_grant(e: anyhow::Error, what: &str, views: &str) -> anyhow::Error {
+    let msg = e.to_string();
+    if msg.contains("ORA-00942") || msg.contains("ORA-01031") {
+        anyhow!(
+            "{what} can't be read with this login. Ask a DBA to grant SELECT_CATALOG_ROLE \
+             (or SELECT on {views}). ({msg})"
+        )
+    } else {
+        e
+    }
 }
 
 /// Whether the session has an open transaction.
@@ -940,10 +1092,18 @@ struct ConnParams {
 
 /// The connect descriptor for `config`. The "database" field holds the
 /// service name; a full descriptor (`(DESCRIPTION=...)`) or an Easy
-/// Connect string (`host:port/service`) there is used as is.
+/// Connect string (`host:port/service`) there is used as is, except with
+/// an SSH tunnel: it names its own host, so it would bypass the tunnel.
 fn connect_descriptor(config: &ConnectionConfig) -> Result<String> {
     let target = config.database.trim();
     if target.starts_with('(') || target.contains('/') {
+        if config.ssh_enabled && !config.ssh_host.is_empty() {
+            anyhow::bail!(
+                "A connect descriptor can't be used with an SSH tunnel, because it would bypass \
+                 the tunnel. Enter the database host and port in their own fields and only the \
+                 service name in the Service name field."
+            );
+        }
         return Ok(target.to_string());
     }
     if target.is_empty() {
@@ -999,6 +1159,10 @@ pub struct OracleDriver {
     /// The shared session; `None` after a cancel or a broken connection
     /// (the next call reconnects).
     session: Mutex<Option<Session>>,
+    /// Session for the activity dashboard and for killing sessions, which
+    /// must work while a long console query holds the shared one. Opened
+    /// on first use and kept, as the dashboard polls.
+    monitor: Mutex<Option<Session>>,
     params: Arc<ConnParams>,
     /// Name listed as the connection's only database.
     service: String,
@@ -1024,6 +1188,7 @@ impl OracleDriver {
             .unwrap_or_else(|| config.database.trim().to_string());
         Ok(Self {
             session: Mutex::new(Some(session)),
+            monitor: Mutex::new(None),
             params,
             service,
         })
@@ -1036,14 +1201,23 @@ impl OracleDriver {
             .map_err(|e| anyhow!("Oracle connect task failed: {}", e))?
     }
 
-    /// Run `f` on the shared session, on the blocking pool. The session is
-    /// put back afterwards unless it stopped answering.
+    /// Run `f` on the shared session.
     async fn with_conn<T, F>(&self, f: F) -> Result<T>
     where
         F: FnOnce(&Connection) -> Result<T> + Send + 'static,
         T: Send + 'static,
     {
-        let mut slot = self.session.lock().await;
+        self.with_slot(&self.session, f).await
+    }
+
+    /// Run `f` on the session in `slot`, on the blocking pool. The session
+    /// is put back afterwards unless it stopped answering.
+    async fn with_slot<T, F>(&self, slot: &Mutex<Option<Session>>, f: F) -> Result<T>
+    where
+        F: FnOnce(&Connection) -> Result<T> + Send + 'static,
+        T: Send + 'static,
+    {
+        let mut slot = slot.lock().await;
         let session = match slot.take() {
             Some(s) => s,
             None => self.open().await?,
@@ -1066,6 +1240,13 @@ impl OracleDriver {
         self.with_conn(move |c| select_all(c, &sql)).await
     }
 
+    /// [`Self::run_select`] on the monitor session.
+    async fn run_monitor_select(&self, sql: &str) -> Result<Grid> {
+        let sql = sql.to_string();
+        self.with_slot(&self.monitor, move |c| select_all(c, &sql))
+            .await
+    }
+
     /// Run DDL (which Oracle commits itself).
     async fn run_ddl(&self, sql: &str) -> Result<()> {
         let sql = sql.to_string();
@@ -1074,25 +1255,18 @@ impl OracleDriver {
 
     /// Run statements in one transaction: commit when all succeed, roll
     /// back otherwise.
-    async fn run_transaction(&self, stmts: Vec<String>) -> Result<u64> {
+    async fn run_transaction(&self, stmts: Vec<BoundSql>) -> Result<()> {
         self.with_conn(move |c| {
             let r = (|| {
-                let mut n = 0;
                 for s in &stmts {
-                    n += exec(c, s)?;
+                    exec_bound(c, s)?;
                 }
-                Ok::<u64, anyhow::Error>(n)
+                c.commit().map_err(ora_err)
             })();
-            match r {
-                Ok(n) => {
-                    c.commit().map_err(ora_err)?;
-                    Ok(n)
-                }
-                Err(e) => {
-                    let _ = c.rollback();
-                    Err(e)
-                }
+            if r.is_err() {
+                let _ = c.rollback();
             }
+            r
         })
         .await
     }
@@ -1832,17 +2006,17 @@ impl DatabaseDriver for OracleDriver {
     async fn apply_changes(&self, changes: &DataChanges) -> Result<()> {
         let fq = qualified(&changes.schema, &changes.table);
         let col_types = self.column_types(&changes.schema, &changes.table).await;
-        let lit = |col: &str, val: &Value| -> Result<String> {
-            typed_oracle_literal(col_types.get(col).map(String::as_str), val)
+        let lit = |col: &str, val: &Value, binds: &mut Vec<Bind>| -> Result<String> {
+            value_sql(col_types.get(col).map(String::as_str), val, binds)
         };
-        let pk_where = |pk: &[(String, Value)]| -> Result<String> {
+        let pk_where = |pk: &[(String, Value)], binds: &mut Vec<Bind>| -> Result<String> {
             Ok(pk
                 .iter()
                 .map(|(col, val)| {
                     if val.is_null() {
                         Ok(format!("{} IS NULL", qi(col)))
                     } else {
-                        Ok(format!("{} = {}", qi(col), lit(col, val)?))
+                        Ok(format!("{} = {}", qi(col), lit(col, val, binds)?))
                     }
                 })
                 .collect::<Result<Vec<_>>>()?
@@ -1850,23 +2024,26 @@ impl DatabaseDriver for OracleDriver {
         };
 
         // (sql, row that must match: action + key)
-        let mut stmts: Vec<(String, Option<(&'static str, Vec<(String, Value)>)>)> = Vec::new();
+        let mut stmts: Vec<(BoundSql, Option<(&'static str, Vec<(String, Value)>)>)> = Vec::new();
         for u in &changes.updates {
             if u.primary_key_values.is_empty() {
                 anyhow::bail!("Cannot update row: no primary key values provided");
             }
+            let mut binds = Vec::new();
+            let sql = format!(
+                "UPDATE {} SET {} = {} WHERE {}",
+                fq,
+                qi(&u.column_name),
+                lit(&u.column_name, &u.new_value, &mut binds)?,
+                pk_where(&u.primary_key_values, &mut binds)?
+            );
             stmts.push((
-                format!(
-                    "UPDATE {} SET {} = {} WHERE {}",
-                    fq,
-                    qi(&u.column_name),
-                    lit(&u.column_name, &u.new_value)?,
-                    pk_where(&u.primary_key_values)?
-                ),
+                BoundSql { sql, binds },
                 Some(("update", u.primary_key_values.clone())),
             ));
         }
         for ins in &changes.inserts {
+            let mut binds = Vec::new();
             let sql = if ins.values.is_empty() {
                 // Oracle has no `DEFAULT VALUES`.
                 let cols = self
@@ -1881,7 +2058,7 @@ impl DatabaseDriver for OracleDriver {
                 let vals: Vec<String> = ins
                     .values
                     .iter()
-                    .map(|(c, v)| lit(c, v))
+                    .map(|(c, v)| lit(c, v, &mut binds))
                     .collect::<Result<_>>()?;
                 format!(
                     "INSERT INTO {} ({}) VALUES ({})",
@@ -1890,26 +2067,28 @@ impl DatabaseDriver for OracleDriver {
                     vals.join(", ")
                 )
             };
-            stmts.push((sql, None));
+            stmts.push((BoundSql { sql, binds }, None));
         }
         for d in &changes.deletes {
             if d.primary_key_values.is_empty() {
                 anyhow::bail!("Cannot delete row: no primary key values provided");
             }
+            let mut binds = Vec::new();
+            let sql = format!(
+                "DELETE FROM {} WHERE {}",
+                fq,
+                pk_where(&d.primary_key_values, &mut binds)?
+            );
             stmts.push((
-                format!(
-                    "DELETE FROM {} WHERE {}",
-                    fq,
-                    pk_where(&d.primary_key_values)?
-                ),
+                BoundSql { sql, binds },
                 Some(("delete", d.primary_key_values.clone())),
             ));
         }
 
         self.with_conn(move |c| {
             let r = (|| {
-                for (sql, must_match) in &stmts {
-                    let n = exec(c, sql)?;
+                for (stmt, must_match) in &stmts {
+                    let n = exec_bound(c, stmt)?;
                     if let Some((action, pk)) = must_match {
                         crate::util::sql::ensure_row_matched(n, action, pk)?;
                     }
@@ -2069,35 +2248,9 @@ impl DatabaseDriver for OracleDriver {
             return Ok(0);
         }
         let col_types = self.column_types(schema, table).await;
-        let fq = qualified(schema, table);
-        let cols = columns.iter().map(|c| qi(c)).collect::<Vec<_>>().join(", ");
-        // `INSERT ALL` is the multi-row insert every supported Oracle
-        // version accepts (`VALUES (...), (...)` needs 23ai).
-        const BATCH_SIZE: usize = 100;
-        let mut stmts = Vec::new();
-        for chunk in rows.chunks(BATCH_SIZE) {
-            let mut sql = String::from("INSERT ALL");
-            for row in chunk {
-                let vals = row
-                    .iter()
-                    .enumerate()
-                    .map(|(i, v)| {
-                        typed_oracle_literal(
-                            columns
-                                .get(i)
-                                .and_then(|c| col_types.get(c))
-                                .map(String::as_str),
-                            v,
-                        )
-                    })
-                    .collect::<Result<Vec<_>>>()?
-                    .join(", ");
-                sql.push_str(&format!(" INTO {} ({}) VALUES ({})", fq, cols, vals));
-            }
-            sql.push_str(" SELECT 1 FROM dual");
-            stmts.push(sql);
-        }
-        self.run_transaction(stmts).await
+        let stmts = import_statements(&qualified(schema, table), columns, &col_types, rows)?;
+        self.run_transaction(stmts).await?;
+        Ok(rows.len() as u64)
     }
 
     async fn get_server_activity(&self) -> Result<Vec<ServerActivity>> {
@@ -2108,7 +2261,10 @@ impl DatabaseDriver for OracleDriver {
                    LEFT JOIN v$sql q ON q.sql_id = s.sql_id AND q.child_number = s.sql_child_number \
                    WHERE s.type = 'USER' AND s.sid <> SYS_CONTEXT('USERENV', 'SID') \
                    ORDER BY s.last_call_et DESC";
-        let (_, rows) = self.run_select(sql).await.unwrap_or_default();
+        let (_, rows) = self
+            .run_monitor_select(sql)
+            .await
+            .map_err(|e| explain_missing_grant(e, "Server activity", "V_$SESSION and V_$SQL"))?;
         Ok(rows
             .iter()
             .filter_map(|r| {
@@ -2148,11 +2304,14 @@ impl DatabaseDriver for OracleDriver {
     }
 
     async fn get_server_config(&self) -> Result<Vec<ServerConfigEntry>> {
-        // Needs SELECT on V$PARAMETER; without it the view is just empty.
+        // Needs SELECT on V$PARAMETER.
         let sql = "SELECT name, value, description, issys_modifiable, isdefault, \
                           ismodified \
                    FROM v$parameter ORDER BY name";
-        let (_, rows) = self.run_select(sql).await.unwrap_or_default();
+        let (_, rows) = self
+            .run_monitor_select(sql)
+            .await
+            .map_err(|e| explain_missing_grant(e, "Server configuration", "V_$PARAMETER"))?;
         Ok(rows
             .iter()
             .filter_map(|r| {
@@ -2181,7 +2340,7 @@ impl DatabaseDriver for OracleDriver {
                             rows_processed, buffer_gets, disk_reads \
                      FROM v$sqlstats ORDER BY elapsed_time DESC) \
                    WHERE ROWNUM <= 200";
-        let rows = match self.run_select(sql).await {
+        let rows = match self.run_monitor_select(sql).await {
             Ok((_, rows)) => rows,
             Err(e) => {
                 let msg = e.to_string();
@@ -2239,11 +2398,9 @@ impl DatabaseDriver for OracleDriver {
     async fn cancel_query(&self, pid: &str) -> Result<()> {
         let (sid, serial) =
             parse_session_id(pid).ok_or_else(|| anyhow!("Invalid session id '{}'", pid))?;
-        self.run_ddl(&format!(
-            "ALTER SYSTEM KILL SESSION '{},{}' IMMEDIATE",
-            sid, serial
-        ))
-        .await
+        let sql = format!("ALTER SYSTEM KILL SESSION '{},{}' IMMEDIATE", sid, serial);
+        self.with_slot(&self.monitor, move |c| exec(c, &sql).map(|_| ()))
+            .await
     }
 
     async fn list_roles(&self) -> Result<Vec<RoleInfo>> {
@@ -2297,9 +2454,11 @@ impl DatabaseDriver for OracleDriver {
     }
 
     async fn close(&self) {
-        let session = self.session.lock().await.take();
-        if let Some(mut s) = session {
-            let _ = tokio::task::spawn_blocking(move || s.conn.close()).await;
+        for slot in [&self.monitor, &self.session] {
+            let session = slot.lock().await.take();
+            if let Some(mut s) = session {
+                let _ = tokio::task::spawn_blocking(move || s.conn.close()).await;
+            }
         }
     }
 }
@@ -2456,6 +2615,88 @@ mod tests {
     }
 
     #[test]
+    fn long_values_are_bound() {
+        let mut binds = Vec::new();
+        let max = "a".repeat(MAX_LITERAL_BYTES);
+        assert_eq!(
+            value_sql(Some("CLOB"), &json!(max), &mut binds).unwrap(),
+            format!("'{max}'")
+        );
+        assert!(binds.is_empty());
+        // The limit is in bytes, not characters.
+        let long = "é".repeat(2001);
+        assert_eq!(
+            value_sql(Some("CLOB"), &json!(long), &mut binds).unwrap(),
+            ":1"
+        );
+        let hex = "00ff".repeat(1001);
+        assert_eq!(
+            value_sql(Some("BLOB"), &json!(format!("0x{hex}")), &mut binds).unwrap(),
+            ":2"
+        );
+        let object = json!({ "k": max });
+        assert_eq!(value_sql(None, &object, &mut binds).unwrap(), ":3");
+        assert_eq!(
+            binds,
+            vec![
+                Bind::Text(long),
+                Bind::Bytes([0x00, 0xff].repeat(1001)),
+                Bind::Text(object.to_string()),
+            ]
+        );
+        assert_eq!(
+            value_sql(Some("BLOB"), &json!("0x00ff"), &mut binds).unwrap(),
+            "HEXTORAW('00ff')"
+        );
+        assert_eq!(binds.len(), 3);
+    }
+
+    #[test]
+    fn import_batches() {
+        let columns = vec!["ID".to_string(), "NOTE".to_string()];
+        let types = HashMap::from([
+            ("ID".to_string(), "NUMBER".to_string()),
+            ("NOTE".to_string(), "CLOB".to_string()),
+        ]);
+        let mut rows: Vec<Vec<Value>> = (0..250).map(|i| vec![json!(i), json!("x")]).collect();
+        let stmts = import_statements("\"T\"", &columns, &types, &rows).unwrap();
+        let inserts: Vec<usize> = stmts
+            .iter()
+            .map(|s| s.sql.matches("INSERT INTO").count())
+            .collect();
+        assert_eq!(inserts, vec![100, 100, 50]);
+        assert!(stmts[0]
+            .sql
+            .starts_with("BEGIN\nINSERT INTO \"T\" (\"ID\", \"NOTE\") VALUES (0, 'x');\n"));
+        assert!(stmts[0].sql.ends_with(";\nEND;"));
+
+        // A row with a long value runs on its own, in its place.
+        rows.truncate(3);
+        rows[1][1] = json!("y".repeat(5000));
+        let stmts = import_statements("\"T\"", &columns, &types, &rows).unwrap();
+        assert_eq!(stmts.len(), 3);
+        assert_eq!(
+            stmts[1].sql,
+            "INSERT INTO \"T\" (\"ID\", \"NOTE\") VALUES (1, :1)"
+        );
+        assert_eq!(stmts[1].binds, vec![Bind::Text("y".repeat(5000))]);
+        assert!(stmts[2].sql.contains("VALUES (2, 'x')"));
+    }
+
+    #[test]
+    fn missing_grants_are_named() {
+        let e = explain_missing_grant(
+            anyhow!("ORA-00942: table or view does not exist"),
+            "Server activity",
+            "V_$SESSION",
+        );
+        assert!(e.to_string().contains("V_$SESSION"), "{e}");
+        assert!(e.to_string().contains("ORA-00942"), "{e}");
+        let e = explain_missing_grant(anyhow!("ORA-03113: eof"), "Server activity", "V_$SESSION");
+        assert_eq!(e.to_string(), "ORA-03113: eof");
+    }
+
+    #[test]
     fn formats_catalog_types() {
         assert_eq!(
             format_column_type("VARCHAR2", Some(80), Some(20), Some("C"), None, None),
@@ -2551,6 +2792,23 @@ mod tests {
             ..cfg.clone()
         };
         assert_eq!(connect_descriptor(&ezc).unwrap(), "otherhost:1522/ORCL");
+        // Through an SSH tunnel only a service name works.
+        for database in ["otherhost:1522/ORCL", "(DESCRIPTION=(ADDRESS=...))"] {
+            let tunnelled = ConnectionConfig {
+                ssh_enabled: true,
+                ssh_host: "bastion".into(),
+                database: database.into(),
+                ..cfg.clone()
+            };
+            let err = connect_descriptor(&tunnelled).unwrap_err().to_string();
+            assert!(err.contains("SSH tunnel"), "{err}");
+        }
+        let tunnelled = ConnectionConfig {
+            ssh_enabled: true,
+            ssh_host: "bastion".into(),
+            ..cfg.clone()
+        };
+        assert!(connect_descriptor(&tunnelled).is_ok());
         let missing = ConnectionConfig {
             database: "".into(),
             ..cfg.clone()
