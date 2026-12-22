@@ -105,6 +105,29 @@ async fn sqlite_if_function_works() {
     assert_eq!(value, "yes", "if(1, 'yes', 'no') should return 'yes'");
 }
 
+// Regression for issue #468: the "end of" date modifiers arrived in
+// SQLite 3.54. On older bundled engines an unknown modifier makes
+// date() return NULL instead of failing.
+#[tokio::test]
+async fn sqlite_end_of_date_modifier_works() {
+    let (driver, path) = create_driver().await;
+    let result = driver
+        .execute_query(DB, "SELECT date('2026-03-15', 'end of year') AS eoy")
+        .await;
+    let _ = std::fs::remove_file(&path);
+    let result = result.expect("'end of year' query failed");
+    let row = result
+        .rows
+        .first()
+        .expect("'end of year' query returned no rows");
+    let end_of_year = row.first().and_then(|v| v.as_str());
+    assert_eq!(
+        end_of_year,
+        Some("2026-12-31"),
+        "date(..., 'end of year') needs bundled SQLite >= 3.54"
+    );
+}
+
 // Regression for the bug surfaced during #126 testing: multi-statement
 // input like `CREATE VIEW v ...; SELECT * FROM v;` was creating the
 // view (executed via the single-statement `.execute()` path which

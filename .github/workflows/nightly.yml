@@ -62,14 +62,10 @@ jobs:
         # ourselves right now. Re-evaluate every release:
         #   * RUSTSEC-2023-0071 — `rsa` Marvin timing sidechannel.
         #     No patch upstream; pulled by sqlx-mysql.
-        #   * RUSTSEC-2026-0459 — bundled SQLite in `libsqlite3-sys
-        #     0.35`. Patched in 0.39, but sqlx-sqlite 0.9.0 caps it at
-        #     <0.38. Drop this once a sqlx release allows 0.39+.
         working-directory: src-tauri
         run: |
           cargo audit \
-            --ignore RUSTSEC-2023-0071 \
-            --ignore RUSTSEC-2026-0459
+            --ignore RUSTSEC-2023-0071
 
       - uses: actions/setup-node@v7
         with:

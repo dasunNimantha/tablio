@@ -2672,6 +2672,26 @@ async fn mysql_console_runs_in_selected_database() {
         .unwrap();
 }
 
+// Regression for issue #384: a BIGINT past 2^53 showed as
+// 2109587411293016000 in query results, while CONVERT(id, CHAR) showed
+// the stored value.
+#[tokio::test]
+async fn mysql_console_keeps_big_integers_exact() {
+    let (driver, db) = mysql_driver!();
+    let result = driver
+        .execute_query(
+            &db,
+            "SELECT CAST(2109587411293016065 AS SIGNED) AS id, \
+             CAST(18446744073709551615 AS UNSIGNED) AS max_unsigned, \
+             CAST(42 AS SIGNED) AS small",
+        )
+        .await
+        .unwrap();
+    assert_eq!(result.rows[0][0], serde_json::json!("2109587411293016065"));
+    assert_eq!(result.rows[0][1], serde_json::json!("18446744073709551615"));
+    assert_eq!(result.rows[0][2], serde_json::json!(42));
+}
+
 #[tokio::test]
 async fn mysql_big_integer_ids_round_trip_through_apply_changes() {
     let (driver, db) = mysql_driver!();
