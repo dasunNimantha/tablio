@@ -116,7 +116,10 @@ async fn sqlite_end_of_date_modifier_works() {
         .await;
     let _ = std::fs::remove_file(&path);
     let result = result.expect("'end of year' query failed");
-    let row = result.rows.first().expect("'end of year' query returned no rows");
+    let row = result
+        .rows
+        .first()
+        .expect("'end of year' query returned no rows");
     let end_of_year = row.first().and_then(|v| v.as_str());
     assert_eq!(
         end_of_year,
