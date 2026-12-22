@@ -25,14 +25,23 @@ function measureNeedsCompensation(): boolean {
   // Chromium reports a zoomed element's box in its own zoomed space, so the
   // measurement below can't be used there.
   if (/Chrome|Edg/.test(navigator.userAgent)) return true;
+  // A zoomed element's own box isn't reported scaled, but its children's
+  // are, in window pixels: zoom <html> and measure a full-height child.
   const html = document.documentElement;
-  const previous = html.style.zoom;
+  const marker = document.createElement("div");
+  marker.style.cssText = "position:absolute;top:0;left:0;width:1px;height:100%;visibility:hidden;pointer-events:none";
+  const previousZoom = html.style.zoom;
+  const previousPosition = html.style.position;
+  html.style.position = "relative";
   html.style.zoom = "200%";
-  const zoomedHeight = html.getBoundingClientRect().height;
-  html.style.zoom = previous;
-  // WebKit reports window pixels: one that compensates keeps <html> at the
-  // window's height, one that doesn't paints it at twice that.
-  return zoomedHeight > window.innerHeight * 1.5;
+  html.appendChild(marker);
+  const markerHeight = marker.getBoundingClientRect().height;
+  marker.remove();
+  html.style.zoom = previousZoom;
+  html.style.position = previousPosition;
+  // An engine that compensates keeps the marker at the window's height;
+  // one that doesn't paints it at twice that.
+  return markerHeight > window.innerHeight * 1.5;
 }
 
 /** True when `zoom` on `<html>` would make the page outgrow the window. */

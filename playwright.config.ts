@@ -32,7 +32,7 @@ export default defineConfig({
       // the suite is engine-neutral and runs once, in Chromium.
       name: "webkit",
       use: { browserName: "webkit" },
-      testMatch: /zoom-layout\.spec\.ts/,
+      testMatch: /(zoom-layout|_zoom_diag)\.spec\.ts/,
     },
   ],
 });
