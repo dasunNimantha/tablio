@@ -32,6 +32,7 @@ jobs:
           filters: |
             backend:
               - 'src-tauri/**'
+              - '.github/workflows/ci.yml'
             frontend:
               - 'src/**'
               - 'e2e/**'
