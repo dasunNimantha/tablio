@@ -1,5 +1,10 @@
 /// <reference types="vitest" />
-import { defineConfig, type Plugin } from "vite";
+import {
+  defineConfig,
+  type Plugin,
+  type PreviewServer,
+  type ViteDevServer,
+} from "vite";
 import react from "@vitejs/plugin-react";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -17,7 +22,9 @@ function devCsp(html: string): string {
   const directives: Record<string, string> = { ...conf.app.security.csp };
   // Like Tauri does for the bundle, allow the page's own inline scripts
   // by hash (in dev this includes the React Fast Refresh preamble).
-  const inlineScripts = html.matchAll(/<script\b(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi);
+  const inlineScripts = html.matchAll(
+    /<script\b(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi,
+  );
   for (const [, body] of inlineScripts) {
     // Browsers hash the script text after HTML newline normalisation, so a
     // CRLF checkout (Windows) must be hashed with LF line endings.
@@ -48,51 +55,55 @@ function tauriCspInDev(): Plugin {
   return {
     name: "tablio:tauri-csp-in-dev",
     apply: "serve",
-    configureServer(server) {
-      server.middlewares.use(CSP_REPORT_PATH, (req, res) => {
-        let body = "";
-        req.on("data", (chunk) => (body += chunk));
-        req.on("end", () => {
-          let report: Record<string, unknown> = {};
-          try {
-            report = JSON.parse(body)["csp-report"] ?? {};
-          } catch {}
-          server.config.logger.warn(
-            `[csp] ${report["effective-directive"] ?? report["violated-directive"]} blocked ` +
-              `${report["blocked-uri"]} (${report["source-file"] ?? report["document-uri"] ?? "?"}` +
-              `:${report["line-number"] ?? "?"})`,
-            { timestamp: true },
-          );
-          res.statusCode = 204;
-          res.end();
-        });
-      });
-      server.middlewares.use((req, res, next) => {
-        // Only page navigations can return HTML. Leaving every other
-        // response (modules, the multi-megabyte Monaco bundle) untouched
-        // also avoids a Node crash on Windows ("Lazy deopt after a fast API
-        // call") when a wrapped res.end sends a very large string.
-        if (!String(req.headers.accept ?? "").includes("text/html")) {
-          next();
-          return;
-        }
-        const end = res.end.bind(res);
-        res.end = ((chunk?: unknown, ...rest: unknown[]) => {
-          const type = String(res.getHeader("Content-Type") ?? "");
-          if (
-            chunk != null &&
-            type.startsWith("text/html") &&
-            !res.headersSent &&
-            !res.hasHeader("Content-Security-Policy")
-          ) {
-            res.setHeader("Content-Security-Policy", devCsp(String(chunk)));
-          }
-          return (end as (...args: unknown[]) => typeof res)(chunk, ...rest);
-        }) as typeof res.end;
-        next();
-      });
-    },
+    configureServer: (server) => serveWithCsp(server),
+    // `vite preview` serves the production build to the e2e tests in CI.
+    configurePreviewServer: (server) => serveWithCsp(server),
   };
+}
+
+function serveWithCsp(server: ViteDevServer | PreviewServer) {
+  server.middlewares.use(CSP_REPORT_PATH, (req, res) => {
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => {
+      let report: Record<string, unknown> = {};
+      try {
+        report = JSON.parse(body)["csp-report"] ?? {};
+      } catch {}
+      server.config.logger.warn(
+        `[csp] ${report["effective-directive"] ?? report["violated-directive"]} blocked ` +
+          `${report["blocked-uri"]} (${report["source-file"] ?? report["document-uri"] ?? "?"}` +
+          `:${report["line-number"] ?? "?"})`,
+        { timestamp: true },
+      );
+      res.statusCode = 204;
+      res.end();
+    });
+  });
+  server.middlewares.use((req, res, next) => {
+    // Only page navigations can return HTML. Leaving every other
+    // response (modules, the multi-megabyte Monaco bundle) untouched
+    // also avoids a Node crash on Windows ("Lazy deopt after a fast API
+    // call") when a wrapped res.end sends a very large string.
+    if (!String(req.headers.accept ?? "").includes("text/html")) {
+      next();
+      return;
+    }
+    const end = res.end.bind(res);
+    res.end = ((chunk?: unknown, ...rest: unknown[]) => {
+      const type = String(res.getHeader("Content-Type") ?? "");
+      if (
+        chunk != null &&
+        type.startsWith("text/html") &&
+        !res.headersSent &&
+        !res.hasHeader("Content-Security-Policy")
+      ) {
+        res.setHeader("Content-Security-Policy", devCsp(String(chunk)));
+      }
+      return (end as (...args: unknown[]) => typeof res)(chunk, ...rest);
+    }) as typeof res.end;
+    next();
+  });
 }
 
 export default defineConfig(async () => ({
@@ -104,7 +115,14 @@ export default defineConfig(async () => ({
     include: ["src/**/*.{test,spec}.{ts,tsx}"],
     coverage: {
       provider: "v8",
-      reporter: ["text", "text-summary", "json", "json-summary", "html", "lcov"],
+      reporter: [
+        "text",
+        "text-summary",
+        "json",
+        "json-summary",
+        "html",
+        "lcov",
+      ],
       exclude: ["node_modules/", "src/test/", "**/*.d.ts", "**/*.config.*"],
     },
   },
@@ -124,8 +142,16 @@ export default defineConfig(async () => ({
             // Vite's dynamic-import helper is shared by the app and Monaco;
             // left alone it lands in the Monaco chunk, which then becomes a
             // dependency of the entry chunk and loads before the first paint.
-            { name: "preload-helper", test: /vite[\\/]preload-helper/, priority: 2 },
-            { name: "monaco", test: /node_modules[\\/]monaco-editor[\\/]/, priority: 1 },
+            {
+              name: "preload-helper",
+              test: /vite[\\/]preload-helper/,
+              priority: 2,
+            },
+            {
+              name: "monaco",
+              test: /node_modules[\\/]monaco-editor[\\/]/,
+              priority: 1,
+            },
           ],
         },
       },

@@ -337,7 +337,20 @@ test.describe("Data grid — rows and copying", () => {
   test("search placeholder describes what it searches", async ({ page }) => {
     await cell(page, 0, 2).click();
     await page.keyboard.press("ControlOrMeta+F");
-    await expect(page.locator(".grid-search-input")).toHaveAttribute("placeholder", "Search values in visible columns...");
+    await expect(page.locator(".grid-search-input")).toHaveAttribute("placeholder", "Search column names and values...");
+  });
+
+  test("search finds a column by name without taking focus from the input", async ({ page }) => {
+    await cell(page, 0, 2).click();
+    await page.keyboard.press("ControlOrMeta+F");
+    const input = page.locator(".grid-search-input");
+    await input.pressSequentially("full_na");
+    const header = page.locator(".ag-header-cell.header-search-match");
+    await expect(header).toHaveCount(1);
+    await expect(header).toContainText("full_name");
+    await expect(header).toHaveClass(/header-search-current/);
+    await expect(input).toBeFocused();
+    await expect(page.locator(".grid-search-count")).not.toContainText("No results");
   });
 });
 

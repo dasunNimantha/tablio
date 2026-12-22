@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { mockConnections } from "../src/lib/mockData";
 import { openCreateTable } from "./helpers";
 
 test.describe("Create table dialog", () => {
@@ -136,17 +137,17 @@ test.describe("Create table dialog: keyboard and validation", () => {
   });
 });
 
-/** Serve the mock with "Local Postgres" re-typed as another engine so the
- *  dialog's dialect handling can be exercised through the normal tree. */
+/** Presents the mock "Local Postgres" connection as another engine, so the
+ *  dialog's dialect handling can be exercised through the normal tree. Uses
+ *  the mock backend's override hook, which works in dev and built bundles. */
 async function asEngine(page: import("@playwright/test").Page, dbType: string) {
-  await page.route("**/src/lib/mockData.ts*", async (route) => {
-    const resp = await route.fetch();
-    const body = (await resp.text()).replace(
-      /(name: "Local Postgres",\s*db_type: )"postgres"/,
-      `$1"${dbType}"`,
-    );
-    await route.fulfill({ response: resp, body });
-  });
+  const connections = mockConnections.map((conn) =>
+    conn.name === "Local Postgres" ? { ...conn, db_type: dbType } : conn,
+  );
+  await page.addInitScript((list) => {
+    (window as unknown as { __mockOverride: (cmd: string) => unknown }).__mockOverride = (cmd) =>
+      cmd === "load_connections" ? list : undefined;
+  }, connections);
 }
 
 test.describe("Create table dialog: per-dialect types", () => {

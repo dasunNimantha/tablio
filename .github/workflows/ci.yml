@@ -41,6 +41,8 @@ jobs:
               - 'vite.config.ts'
               - 'playwright.config.ts'
               - 'index.html'
+              - '.nvmrc'
+              - '.github/workflows/ci.yml'
 
   test-frontend:
     name: Frontend Tests
@@ -976,10 +978,14 @@ jobs:
           if-no-files-found: ignore
 
   test-e2e:
-    name: E2E Tests
+    name: E2E Tests (${{ matrix.shard }}/4)
     needs: [changes]
     if: needs.changes.outputs.frontend == 'true'
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v7
 
@@ -993,13 +999,19 @@ jobs:
       - name: Install Playwright browsers
         run: npx playwright install --with-deps chromium
 
+      - name: Build frontend
+        run: npm run build
+
       - name: Run E2E tests
-        run: npx playwright test
+        run: npx playwright test --shard=${{ matrix.shard }}/4
+        env:
+          # Test the production build through `vite preview`, not the dev server.
+          E2E_PREVIEW: "1"
 
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.shard }}
           path: test-results/
           retention-days: 7
 

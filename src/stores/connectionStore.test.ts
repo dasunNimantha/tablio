@@ -348,6 +348,19 @@ describe("resolveSshPassphrase", () => {
     expect(useConnectionStore.getState().pendingPassphrasePrompt).toBeNull();
   });
 
+  it("shows two connections' prompts one after the other", async () => {
+    const promptingConfig = (id: string, name: string) =>
+      baseConfig({ id, name, ssh_enabled: true, ssh_auth_method: "password", ssh_prompt_passphrase: true });
+    const first = resolveSshPassphrase(promptingConfig("a", "First"));
+    const second = resolveSshPassphrase(promptingConfig("b", "Second"));
+    await vi.waitFor(() => expect(useConnectionStore.getState().pendingPassphrasePrompt?.connectionName).toBe("First"));
+    useConnectionStore.getState().pendingPassphrasePrompt!.resolve("one");
+    await vi.waitFor(() => expect(useConnectionStore.getState().pendingPassphrasePrompt?.connectionName).toBe("Second"));
+    useConnectionStore.getState().pendingPassphrasePrompt!.resolve("two");
+    expect((await first).ssh_password).toBe("one");
+    expect((await second).ssh_password).toBe("two");
+  });
+
   it("asks for the SSH password when password auth opted into prompting", async () => {
     const cfg = baseConfig({
       ssh_enabled: true,
