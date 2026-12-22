@@ -17,4 +17,4 @@ jobs:
           cache: "npm"
       - run: npm ci
       - run: npx playwright install --with-deps webkit chromium
-      - run: npx playwright test -c pw-webkit.config.ts e2e/_dbg --workers=2 --retries=0 --reporter=line
+      - run: npx playwright test e2e/zoom-layout.spec.ts --workers=2 --retries=0 --reporter=line

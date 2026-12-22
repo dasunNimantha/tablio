@@ -188,7 +188,8 @@ body {
   font-size: var(--ui-font-size);
 }
 
-/* Chromium / WebView2 (Windows) doesn't grow body's own layout box
+/* Engines with standardized `zoom` (Chromium / WebView2, current WebKit;
+   see src/lib/zoom.ts) don't grow body's own layout box
    when `zoom` is applied to it — only its descendants get scaled,
    `vh` units stay anchored to the unscaled viewport, and `100%` on
    body keeps resolving against html's CSS dimensions. So `zoom < 100%`
@@ -200,10 +201,10 @@ body {
    pin it to 100% and let zoomed-up descendants overflow body's box,
    which is clipped by `body { overflow: hidden }`. `max()` covers
    both regimes in one rule.
-   WebKit2GTK (Linux) auto-compensates when zoom is on <html>, so
-   we leave it alone there — applying these rules to WebKit would
-   actually break the layout. App.tsx adds `.zoom-compensated` to
-   body on Chromium only. */
+   Older WebKit auto-compensates when zoom is on <html>, so it is left
+   alone there; applying these rules to it would break the layout.
+   App.tsx adds `.zoom-compensated` when src/lib/zoom.ts measures that
+   the engine needs it. */
 body.zoom-compensated {
   width: max(100%, calc(100% / var(--app-zoom, 1)));
   height: max(100%, calc(100% / var(--app-zoom, 1)));

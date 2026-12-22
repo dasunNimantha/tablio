@@ -26,7 +26,7 @@ import { Database, Plus, Keyboard, Palette, Check, Cpu, MemoryStick, ShieldCheck
 import { themes, getThemeById, applyTheme } from "./lib/themes";
 import { syncMonacoTheme } from "./lib/monacoTheme";
 import { api } from "./lib/tauri";
-import { defaultZoomPercent, getZoomTarget, isChromiumWebview } from "./lib/zoom";
+import { defaultZoomPercent, getZoomTarget, needsZoomCompensation } from "./lib/zoom";
 import { PopoverMenu } from "./components/Menu/PopoverMenu";
 
 const SIDEBAR_WIDTH_MIN = 200;
@@ -294,10 +294,7 @@ export default function App() {
     zoomRef.current = clamped;
     setZoom(clamped);
     localStorage.setItem("tablio-zoom", String(clamped));
-    // Cross-webview zoom: see src/lib/zoom.ts for the full rationale.
-    // Chromium/WebView2 needs zoom on <body> + a `.zoom-compensated`
-    // layout-box compensation; WebKit2GTK keeps zoom on <html> so its
-    // built-in viewport auto-compensation kicks in.
+    // Cross-webview zoom: see src/lib/zoom.ts for why the target differs.
     const target = getZoomTarget();
     target.style.zoom = `${clamped}%`;
     target.style.setProperty("--app-zoom", String(clamped / 100));
@@ -307,7 +304,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (isChromiumWebview()) {
+    if (needsZoomCompensation()) {
       document.body.classList.add("zoom-compensated");
     }
     const target = getZoomTarget();
