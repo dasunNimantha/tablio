@@ -5,20 +5,20 @@ Codename: stable
 Architectures: amd64
 Components: main
 Description: Tablio APT repository
-Date: Fri, 18 Dec 2026 11:45:36 +0000
+Date: Thu, 24 Dec 2026 14:52:45 +0000
 MD5Sum:
- 587d1604dd92926271b33ddec08f3793              171 Release
- 6830f93cd0bad3a4b6e4c7e17e573aac            13045 main/binary-amd64/Packages
- 632d5e167abe67370d36686d9b75e100             3691 main/binary-amd64/Packages.gz
+ 162245de2078fcbb09a3427812642871              171 Release
+ de2fb2a073695d6fda4bb35635b66f74            13440 main/binary-amd64/Packages
+ 36e295986f170839ca7b58b04cec3672             3796 main/binary-amd64/Packages.gz
 SHA1:
- 126bef2d990f42061778749a065f3148f66558f0              171 Release
- 5ae59b3ede1074e1d26745d936006490e043ca48            13045 main/binary-amd64/Packages
- 38ded2b084d5b2cf581ffe232847bc2a1ac5f9c2             3691 main/binary-amd64/Packages.gz
+ 5e911a158a8b2764ed9333efd3556e6be1462a3c              171 Release
+ 6475d0628c3e8d2345d3cfedd324c68bd4930b38            13440 main/binary-amd64/Packages
+ fc4b3997216c30a70bdaf49a9a4a7328dd94a0f1             3796 main/binary-amd64/Packages.gz
 SHA256:
- f05db64bd7cb13e76a08265c8e00573f03ae0f28385356525d72c0bfecba8df8              171 Release
- d1cd88c8738b0afd08206fbacdac920f17027d6a122836b986f0a81d1b04e477            13045 main/binary-amd64/Packages
- 245788dfd05a0fca17b846366276bf14b75333e9249a9f5488a990036af42e2f             3691 main/binary-amd64/Packages.gz
+ 9ef9bcce45c52874fc077e2b165f6102c7890761e3f737a544576c0fcf274abd              171 Release
+ bd5fefac64a7f357306d481036a570a6d4ea64aff5457c3664b6524734d5b872            13440 main/binary-amd64/Packages
+ e222cc19d819370f6ed60af3460b3261ac1e835e01fd5ef61adc291632e051a6             3796 main/binary-amd64/Packages.gz
 SHA512:
- 2b4a6eacf3ce4fe88e4898b8668b76886a32df08b60ff7b5332971f0fb31ce3134969f5fc4922828609cf72e2aff198d8ff78d55dbc5905914eff64a1b2d11fb              171 Release
- dc1ae5c35cac6bd596d87af214b5504323d2e8510c8828dc9328a0d5b62abf855bacec212c8eb21035f99eede508342542c209f50be5bcb4485e47d540fff541            13045 main/binary-amd64/Packages
- 6e8e7e9fac36d276870dc60c42eab53d85da8b2e5d1f38af72db2c6ca7a6a82cb9742b728aff94ec8f1cba67d0d0c63ddd9d5230bb4b86229b4b472d85384521             3691 main/binary-amd64/Packages.gz
+ 623166d56764feac05511d4eaea38bb30030bc27d0c7fed2ef20c27156f78b899657b28f40a1af5b2049c7c20f5acdda1843854d62bd4f9f7bc7c520ad7aff41              171 Release
+ a6ea195e452a5b9c4831464f131581624e1d4a6ec074acdb0664409b62105501385da7d8f6f6e310aaefa4f7c2d130420f88aa014b5cd42326088585b9520120            13440 main/binary-amd64/Packages
+ 40992f40c0a8c9a674fd95e0da0423016fe1c3d9ed6bfbf943c588b8af5cdd47f4b13924207a397d980366dbaa056bde6dfe94daa7bd52517cb0d0e43cd85124             3796 main/binary-amd64/Packages.gz
