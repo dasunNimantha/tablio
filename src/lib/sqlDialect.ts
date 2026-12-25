@@ -11,12 +11,25 @@ export type DbType = ConnectionConfig["db_type"];
  *    (escape `"` by doubling)
  *  - MySQL / MariaDB / TiDB → `` `name` `` (escape `` ` `` by doubling)
  *  - SQL Server → `[name]` (escape `]` by doubling)
+ *  - Oracle → `"name"` (case-sensitive; unquoted names are stored upper-case)
  *
  * The frontend used to hardcode PG-style `"name"` everywhere, which
  * silently broke filter / explain / copy-as-INSERT against default
  * MySQL (where `"name"` only works under `ANSI_QUOTES`) and produced
  * fragile SQL on MSSQL.
  */
+/**
+ * The name a new table/column actually gets. Oracle folds unquoted
+ * identifiers to uppercase, so the backend stores a plain name like
+ * `teste` as `TESTE` (anything else stays exactly as typed). Other engines
+ * keep the name as is.
+ */
+export function newObjectName(dbType: DbType | undefined, name: string): string {
+  const t = name.trim();
+  if (dbType === "oracle" && /^[A-Za-z][A-Za-z0-9_$#]*$/.test(t)) return t.toUpperCase();
+  return dbType === "oracle" ? t : name;
+}
+
 export function quoteIdent(dbType: DbType | undefined, name: string): string {
   switch (dbType) {
     case "mysql":
@@ -29,6 +42,7 @@ export function quoteIdent(dbType: DbType | undefined, name: string): string {
     case "cockroachdb":
     case "sqlite":
     case "cassandra":
+    case "oracle":
     default:
       return '"' + name.replace(/"/g, '""') + '"';
   }
@@ -112,6 +126,10 @@ export function paginationClause(
     // `ORDER BY (SELECT NULL)` when no sort is set).
     return `OFFSET ${o} ROWS FETCH NEXT ${l} ROWS ONLY`;
   }
+  if (dbType === "oracle") {
+    // Oracle 12c+ row limiting; it has no LIMIT and needs no ORDER BY.
+    return `OFFSET ${o} ROWS FETCH NEXT ${l} ROWS ONLY`;
+  }
   return `LIMIT ${l} OFFSET ${o}`;
 }
 
@@ -131,6 +149,9 @@ export function boolLiteral(dbType: DbType | undefined, b: boolean): string {
     case "mysql":
     case "mariadb":
     case "tidb":
+    // Oracle only has boolean literals from 23ai on; NUMBER(1) flags are
+    // the portable form.
+    case "oracle":
       return b ? "1" : "0";
     default:
       return b ? "TRUE" : "FALSE";
@@ -161,7 +182,15 @@ export function stringLiteral(dbType: DbType | undefined, value: string): string
 }
 
 /** sql-formatter language for a connection's dialect. */
-export type FormatterLanguage = "postgresql" | "mysql" | "mariadb" | "tidb" | "sqlite" | "transactsql" | "sql";
+export type FormatterLanguage =
+  | "postgresql"
+  | "mysql"
+  | "mariadb"
+  | "tidb"
+  | "sqlite"
+  | "transactsql"
+  | "plsql"
+  | "sql";
 
 export function formatterLanguage(dbType: DbType | undefined): FormatterLanguage {
   switch (dbType) {
@@ -178,6 +207,8 @@ export function formatterLanguage(dbType: DbType | undefined): FormatterLanguage
       return "sqlite";
     case "mssql":
       return "transactsql";
+    case "oracle":
+      return "plsql";
     default:
       // Cassandra (CQL) and unknown connections: the generic dialect.
       return "sql";

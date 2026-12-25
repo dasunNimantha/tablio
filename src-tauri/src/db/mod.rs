@@ -7,6 +7,7 @@ pub mod mariadb;
 pub mod mssql;
 pub mod mysql;
 pub mod mysql_common;
+pub mod oracle;
 pub mod pg_common;
 pub mod pool;
 pub mod postgres;

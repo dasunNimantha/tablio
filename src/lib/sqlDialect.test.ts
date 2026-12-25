@@ -3,6 +3,7 @@ import { format as formatSQL } from "sql-formatter";
 import {
   backslashEscapesInStrings,
   formatterLanguage,
+  newObjectName,
   boolLiteral,
   stringLiteral,
   caseInsensitiveLike,
@@ -214,5 +215,36 @@ describe("formatterLanguage", () => {
     for (const db of ["postgres", "mysql", "mariadb", "tidb", "sqlite", "mssql", "cassandra"] as const) {
       expect(() => formatSQL("select a, b from t where x = 1", { language: formatterLanguage(db) })).not.toThrow();
     }
+  });
+});
+
+describe("oracle dialect", () => {
+  it("quotes identifiers with double quotes", () => {
+    expect(quoteIdent("oracle", 'Mixed"Case')).toBe('"Mixed""Case"');
+    expect(quoteQualified("oracle", "HR", "EMP")).toBe('"HR"."EMP"');
+  });
+
+  it("uses row-limiting clauses instead of LIMIT", () => {
+    expect(paginationClause("oracle", 50, 100)).toBe("OFFSET 100 ROWS FETCH NEXT 50 ROWS ONLY");
+  });
+
+  it("writes booleans as 1 / 0 and has no ILIKE", () => {
+    expect(boolLiteral("oracle", true)).toBe("1");
+    expect(boolLiteral("oracle", false)).toBe("0");
+    expect(supportsIlike("oracle")).toBe(false);
+    expect(backslashEscapesInStrings("oracle")).toBe(false);
+  });
+
+  it("uppercases plain new names like Oracle folds unquoted identifiers", () => {
+    expect(newObjectName("oracle", " teste ")).toBe("TESTE");
+    expect(newObjectName("oracle", "a_b$1#")).toBe("A_B$1#");
+    expect(newObjectName("oracle", "My Table")).toBe("My Table");
+    expect(newObjectName("oracle", "1abc")).toBe("1abc");
+    expect(newObjectName("postgres", "teste")).toBe("teste");
+  });
+
+  it("formats with the PL/SQL formatter", () => {
+    expect(formatterLanguage("oracle")).toBe("plsql");
+    expect(() => formatSQL("select 1 from dual", { language: formatterLanguage("oracle") })).not.toThrow();
   });
 });

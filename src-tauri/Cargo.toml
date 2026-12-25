@@ -51,6 +51,11 @@ tauri-plugin-dialog = "2.6.0"
 sysinfo = "0.40"
 scylla = "1.5"
 tiberius = { version = "0.13.0", default-features = false, features = ["tokio", "rustls", "tds73"] }
+# Oracle's own pure-Rust (thin) driver: no Instant Client / ODPI-C needed.
+# Pinned exactly because it is a pre-release whose API may still change
+# between betas. Its API is blocking, so the driver runs it on tokio's
+# blocking pool (see `db::oracle`).
+oracledb = "=26.0.0-beta.7"
 tokio-util = { version = "0.7.18", features = ["compat"] }
 # Stream helpers for reading every result set of a console query.
 futures-util = "0.3"

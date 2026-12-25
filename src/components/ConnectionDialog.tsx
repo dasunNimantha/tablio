@@ -52,6 +52,7 @@ const DB_TYPES = [
   { value: "tidb" as const, label: "TiDB", short: "TI", defaultPort: 4000, defaultUser: "root", accent: "#f38ba8" },
   { value: "cassandra" as const, label: "Cassandra / ScyllaDB", short: "CS", defaultPort: 9042, defaultUser: "cassandra", accent: "#a6e3a1" },
   { value: "mssql" as const, label: "Microsoft SQL Server", short: "MS", defaultPort: 1433, defaultUser: "sa", accent: "#7aa2f7" },
+  { value: "oracle" as const, label: "Oracle Database", short: "OR", defaultPort: 1521, defaultUser: "system", accent: "#e06c75" },
 ];
 
 /** Set of every per-driver default username, used to detect whether the
@@ -495,6 +496,12 @@ export function validateConnectionForm(
 
   if (!normalized.user) {
     errors.user = "Username is required.";
+  }
+
+  // Oracle has no default database to fall back to: the service name
+  // (or a full connect descriptor) picks the database to open.
+  if (normalized.db_type === "oracle" && !normalized.database) {
+    errors.database = "Service name is required (for example FREEPDB1 or ORCL).";
   }
 
   return errors;
@@ -1501,14 +1508,26 @@ export function ConnectionDialog({ onClose, editConfig, duplicate }: Props) {
                       </div>
 
                       <FormField
-                        label={form.db_type === "cassandra" ? "Keyspace (optional)" : "Database (optional)"}
+                        label={
+                          form.db_type === "cassandra"
+                            ? "Keyspace (optional)"
+                            : form.db_type === "oracle"
+                              ? "Service name"
+                              : "Database (optional)"
+                        }
                         error={getFieldError("database")}
                       >
                         <input
                           value={form.database}
                           onChange={(e) => updateField("database", e.target.value)}
                           onBlur={() => touchField("database")}
-                          placeholder={form.db_type === "cassandra" ? "my_keyspace" : "mydb"}
+                          placeholder={
+                            form.db_type === "cassandra"
+                              ? "my_keyspace"
+                              : form.db_type === "oracle"
+                                ? "FREEPDB1"
+                                : "mydb"
+                          }
                           aria-invalid={!!getFieldError("database")}
                         />
                       </FormField>
