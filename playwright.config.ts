@@ -27,5 +27,12 @@ export default defineConfig({
       name: "chromium",
       use: { browserName: "chromium" },
     },
+    {
+      // macOS ships WebKit. Only the layout checks run here: the rest of
+      // the suite is engine-neutral and runs once, in Chromium.
+      name: "webkit",
+      use: { browserName: "webkit" },
+      testMatch: /zoom-layout\.spec\.ts/,
+    },
   ],
 });

@@ -159,10 +159,10 @@ export function CustomSelect({
           ? {
               position: "fixed",
               top: portalPos.openUpward ? undefined : portalPos.top,
-              // `portalPos.top` is already in zoom-compensated px
-              // (see measure() in the layout effect), so we
-              // compare against the zoom-compensated viewport
-              // height to keep the upward-flip anchor consistent.
+              // `portalPos.top` is in layout px before zoom scaling
+              // (see measure() in the layout effect). Divide the
+              // viewport height by the zoom factor so the upward-flip
+              // anchor stays consistent when CSS zoom is on <html>.
               bottom: portalPos.openUpward
                 ? window.innerHeight / readZoomFactor() - portalPos.top
                 : undefined,

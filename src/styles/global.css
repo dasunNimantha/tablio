@@ -188,38 +188,14 @@ body {
   font-size: var(--ui-font-size);
 }
 
-/* Chromium / WebView2 (Windows) doesn't grow body's own layout box
-   when `zoom` is applied to it — only its descendants get scaled,
-   `vh` units stay anchored to the unscaled viewport, and `100%` on
-   body keeps resolving against html's CSS dimensions. So `zoom < 100%`
-   leaves an empty band along the bottom and right (body painted
-   smaller than viewport).
-   At `zoom < 100%` we expand body by `1/zoom` so the painted box
-   covers the viewport. At `zoom >= 100%` we *don't* shrink body
-   (which would re-introduce the same band on the other side); we
-   pin it to 100% and let zoomed-up descendants overflow body's box,
-   which is clipped by `body { overflow: hidden }`. `max()` covers
-   both regimes in one rule.
-   WebKit2GTK (Linux) auto-compensates when zoom is on <html>, so
-   we leave it alone there — applying these rules to WebKit would
-   actually break the layout. App.tsx adds `.zoom-compensated` to
-   body on Chromium only. */
-body.zoom-compensated {
-  width: max(100%, calc(100% / var(--app-zoom, 1)));
-  height: max(100%, calc(100% / var(--app-zoom, 1)));
-}
-
-/* Viewport units that stay correct under the Chromium body-zoom path.
-   There `vh`/`vw` resolve against the unscaled viewport and are then
-   multiplied by the zoom, so a `86vh` dialog at 150% is 129% of the
-   window and its footer is unreachable. Dialogs size with
-   `calc(N * var(--vh))` instead, which divides the zoom back out on
-   Chromium and is plain `1vh` on WebKit (which auto-compensates). */
 :root {
-  --vh: 1vh;
-  --vw: 1vw;
-}
-body.zoom-compensated {
+  --app-zoom: 1;
+  /* Dialogs size with `calc(N * var(--vh))`. With `zoom` on <html>, `vh`
+     is laid out against the unscaled viewport then scaled, so at 150% an
+     `86vh` dialog is taller than the window. Dividing by --app-zoom (set
+     from App.tsx when zoom changes) keeps footers reachable. WebKitGTK
+     compensates `vh` for zoom; the division only shrinks dialogs slightly
+     there and they still fit. */
   --vh: calc(1vh / var(--app-zoom, 1));
   --vw: calc(1vw / var(--app-zoom, 1));
 }
@@ -384,16 +360,12 @@ button {
 .app-root {
   display: flex;
   flex-direction: column;
-  /* Default to `100vh` for WebKit2GTK, where zoom on <html> auto-
-     compensates so `100vh` still resolves to the full window. The
-     Chromium override below switches to `100%` so `.app-root` inherits
-     from the compensated body rather than the unscaled viewport. */
-  height: 100vh;
-  overflow: hidden;
-}
-
-body.zoom-compensated .app-root {
+  /* `100%`, not `100vh`: macOS WebKit multiplies `vh` by the zoom on
+     <html>, so `100vh` at 110% is 110% of the window and the pagination
+     and status bar end up below it (issue #298). The `100%` chain from
+     html, body and #root fits the window in every webview. */
   height: 100%;
+  overflow: hidden;
 }
 
 .app-layout {
