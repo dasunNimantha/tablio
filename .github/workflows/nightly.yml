@@ -573,7 +573,7 @@ jobs:
       - run: npm ci --no-audit --no-fund
 
       - name: Install Playwright browsers
-        run: npx playwright install --with-deps chromium
+        run: npx playwright install --with-deps chromium webkit
 
       - name: Run mocked e2e suite
         run: npx playwright test
