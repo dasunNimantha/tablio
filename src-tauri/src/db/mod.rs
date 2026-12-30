@@ -7,6 +7,7 @@ pub mod mariadb;
 pub mod mssql;
 pub mod mysql;
 pub mod mysql_common;
+pub mod oracle;
 pub mod pg_common;
 pub mod pool;
 pub mod postgres;
@@ -70,6 +71,16 @@ pub trait DatabaseDriver: Send + Sync {
         schema_graph_per_table(self, database, schema, tables).await
     }
     async fn list_functions(&self, database: &str, schema: &str) -> Result<Vec<FunctionInfo>>;
+    /// Names of the schema's objects of `object_type` (`SEQUENCE` or
+    /// `SYNONYM`). Only Oracle lists these in the tree so far.
+    async fn list_schema_objects(
+        &self,
+        _database: &str,
+        _schema: &str,
+        _object_type: &str,
+    ) -> Result<Vec<String>> {
+        Ok(Vec::new())
+    }
     async fn list_triggers(
         &self,
         database: &str,

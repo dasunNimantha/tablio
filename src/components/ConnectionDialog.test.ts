@@ -301,3 +301,11 @@ describe("validateConnectionForm — host and port", () => {
     expect(errors.ssh_password).toBeUndefined();
   });
 });
+
+describe("normalizeConnectionForm — Oracle TLS", () => {
+  it("drops Trust server certificate, which the Oracle driver can't honour", () => {
+    const tls = { ...baseConfig, ssl: true, trust_server_cert: true };
+    expect(normalizeConnectionForm({ ...tls, db_type: "oracle" }).trust_server_cert).toBe(false);
+    expect(normalizeConnectionForm(tls).trust_server_cert).toBe(true);
+  });
+});

@@ -862,9 +862,14 @@ export const ResultTable = memo(function ResultTable({ result, resultMode, onTog
     // Pending inserts leave untouched columns to their DEFAULT, as Save does.
     const idx = result.columns.map((_, i) => i).filter((i) => !include || include[i]);
     if (idx.length === 0) {
-      return dbType === "mysql" || dbType === "mariadb" || dbType === "tidb"
-        ? `INSERT INTO ${tblName} () VALUES ();`
-        : `INSERT INTO ${tblName} DEFAULT VALUES;`;
+      if (dbType === "mysql" || dbType === "mariadb" || dbType === "tidb") {
+        return `INSERT INTO ${tblName} () VALUES ();`;
+      }
+      // Oracle has no `DEFAULT VALUES`; naming one column is enough.
+      if (dbType === "oracle" && result.columns.length > 0) {
+        return `INSERT INTO ${tblName} (${quoteIdent(dbType, result.columns[0])}) VALUES (DEFAULT);`;
+      }
+      return `INSERT INTO ${tblName} DEFAULT VALUES;`;
     }
     const cols = idx.map((i) => quoteIdent(dbType, result.columns[i])).join(", ");
     const vals = idx

@@ -8,6 +8,7 @@ use crate::db::cockroachdb::CockroachdbDriver;
 use crate::db::mariadb::MariadbDriver;
 use crate::db::mssql::MssqlDriver;
 use crate::db::mysql::MysqlDriver;
+use crate::db::oracle::OracleDriver;
 use crate::db::postgres::PostgresDriver;
 use crate::db::sqlite::SqliteDriver;
 use crate::db::ssh_tunnel::{self, SshTunnel};
@@ -181,6 +182,9 @@ impl PoolManager {
             DbType::Mssql => MssqlDriver::connect(&effective_config)
                 .await
                 .map(|d| Arc::new(d) as Arc<dyn DatabaseDriver>),
+            DbType::Oracle => OracleDriver::connect(&effective_config)
+                .await
+                .map(|d| Arc::new(d) as Arc<dyn DatabaseDriver>),
         };
 
         // On error `tunnel` is dropped here, releasing the russh session.
@@ -253,6 +257,7 @@ impl PoolManager {
             DbType::Sqlite => Box::new(SqliteDriver::connect(&effective_config).await?),
             DbType::Cassandra => Box::new(CassandraDriver::connect(&effective_config).await?),
             DbType::Mssql => Box::new(MssqlDriver::connect(&effective_config).await?),
+            DbType::Oracle => Box::new(OracleDriver::connect(&effective_config).await?),
         };
         driver.test_connection().await
     }

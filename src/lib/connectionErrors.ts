@@ -9,6 +9,7 @@ const DB_LABELS: Record<ConnectionConfig["db_type"], string> = {
   tidb: "TiDB",
   cassandra: "Cassandra / ScyllaDB",
   mssql: "Microsoft SQL Server",
+  oracle: "Oracle Database",
 };
 
 export function dbTypeLabel(dbType: ConnectionConfig["db_type"] | undefined): string {

@@ -52,6 +52,7 @@ const DB_TYPES = [
   { value: "tidb" as const, label: "TiDB", short: "TI", defaultPort: 4000, defaultUser: "root", accent: "#f38ba8" },
   { value: "cassandra" as const, label: "Cassandra / ScyllaDB", short: "CS", defaultPort: 9042, defaultUser: "cassandra", accent: "#a6e3a1" },
   { value: "mssql" as const, label: "Microsoft SQL Server", short: "MS", defaultPort: 1433, defaultUser: "sa", accent: "#7aa2f7" },
+  { value: "oracle" as const, label: "Oracle Database", short: "OR", defaultPort: 1521, defaultUser: "system", accent: "#e06c75" },
 ];
 
 /** Set of every per-driver default username, used to detect whether the
@@ -392,6 +393,8 @@ export function normalizeConnectionForm(form: ConnectionConfig): ConnectionConfi
 
   return {
     ...form,
+    // The Oracle driver always verifies the certificate.
+    trust_server_cert: form.db_type === "oracle" ? false : form.trust_server_cert,
     name: form.name.trim(),
     host: form.db_type === "sqlite" ? "" : form.host.trim(),
     user: form.db_type === "sqlite" ? form.user : form.user.trim(),
@@ -495,6 +498,12 @@ export function validateConnectionForm(
 
   if (!normalized.user) {
     errors.user = "Username is required.";
+  }
+
+  // Oracle has no default database to fall back to: the service name
+  // (or a full connect descriptor) picks the database to open.
+  if (normalized.db_type === "oracle" && !normalized.database) {
+    errors.database = "Service name is required (for example FREEPDB1 or ORCL).";
   }
 
   return errors;
@@ -847,7 +856,10 @@ function SshTunnelSection({
   // the user sees them at the moment they enable the tunnel rather
   // than discovering them at connect time.
   const tlsVerifyConflict =
-    enabled && !!form.ssl && !form.trust_server_cert && form.db_type !== "cassandra";
+    enabled &&
+    !!form.ssl &&
+    (!form.trust_server_cert || form.db_type === "oracle") &&
+    form.db_type !== "cassandra";
   const cassandraPeerDiscovery = enabled && form.db_type === "cassandra";
   // Warns only when the field actually contains something — empty
   // passphrases are unencrypted keys, not a security risk.
@@ -881,9 +893,15 @@ function SshTunnelSection({
                 <span>
                   After tunneling, the driver connects to{" "}
                   <code>127.0.0.1</code> — the server certificate's hostname
-                  won't match. Either turn on{" "}
-                  <em>Trust server certificate</em> in the Security section, or
-                  disable SSL.
+                  won't match.{" "}
+                  {form.db_type === "oracle" ? (
+                    <>Disable SSL in the Security section, or connect without the tunnel.</>
+                  ) : (
+                    <>
+                      Either turn on <em>Trust server certificate</em> in the
+                      Security section, or disable SSL.
+                    </>
+                  )}
                 </span>
               </div>
             </div>
@@ -1501,14 +1519,26 @@ export function ConnectionDialog({ onClose, editConfig, duplicate }: Props) {
                       </div>
 
                       <FormField
-                        label={form.db_type === "cassandra" ? "Keyspace (optional)" : "Database (optional)"}
+                        label={
+                          form.db_type === "cassandra"
+                            ? "Keyspace (optional)"
+                            : form.db_type === "oracle"
+                              ? "Service name"
+                              : "Database (optional)"
+                        }
                         error={getFieldError("database")}
                       >
                         <input
                           value={form.database}
                           onChange={(e) => updateField("database", e.target.value)}
                           onBlur={() => touchField("database")}
-                          placeholder={form.db_type === "cassandra" ? "my_keyspace" : "mydb"}
+                          placeholder={
+                            form.db_type === "cassandra"
+                              ? "my_keyspace"
+                              : form.db_type === "oracle"
+                                ? "FREEPDB1"
+                                : "mydb"
+                          }
                           aria-invalid={!!getFieldError("database")}
                         />
                       </FormField>
@@ -1573,6 +1603,12 @@ export function ConnectionDialog({ onClose, editConfig, duplicate }: Props) {
                       </span>
                     </label>
 
+                    {form.db_type === "oracle" ? (
+                      <div className="connection-section-note">
+                        Oracle connections always verify the server certificate, against the host
+                        name you connect to.
+                      </div>
+                    ) : (
                     <label
                       className={`security-toggle security-toggle--nested${
                         form.trust_server_cert ? " security-toggle--active" : ""
@@ -1594,6 +1630,7 @@ export function ConnectionDialog({ onClose, editConfig, duplicate }: Props) {
                         <span className="security-toggle__label">Trust server certificate</span>
                       </span>
                     </label>
+                    )}
                   </div>
                 ) : (
                   <div className="connection-section-note">

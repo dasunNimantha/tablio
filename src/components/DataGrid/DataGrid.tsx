@@ -1106,9 +1106,14 @@ export function DataGrid({
     // didn't run as-is on default-mode MySQL or MSSQL.
     const idx = data.columns.map((_, i) => i).filter((i) => !include || include[i]);
     if (idx.length === 0) {
-      return dbType === "mysql" || dbType === "mariadb" || dbType === "tidb"
-        ? `INSERT INTO ${quoteQualified(dbType, schema, table)} () VALUES ();`
-        : `INSERT INTO ${quoteQualified(dbType, schema, table)} DEFAULT VALUES;`;
+      if (dbType === "mysql" || dbType === "mariadb" || dbType === "tidb") {
+        return `INSERT INTO ${quoteQualified(dbType, schema, table)} () VALUES ();`;
+      }
+      // Oracle has no `DEFAULT VALUES`; naming one column is enough.
+      if (dbType === "oracle" && data.columns.length > 0) {
+        return `INSERT INTO ${quoteQualified(dbType, schema, table)} (${quoteIdent(dbType, data.columns[0].name)}) VALUES (DEFAULT);`;
+      }
+      return `INSERT INTO ${quoteQualified(dbType, schema, table)} DEFAULT VALUES;`;
     }
     const cols = idx.map((i) => quoteIdent(dbType, data.columns[i].name)).join(", ");
     const vals = idx

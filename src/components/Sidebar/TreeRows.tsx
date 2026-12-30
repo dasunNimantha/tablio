@@ -11,6 +11,8 @@ import {
   FolderOpen,
   GitBranch,
   Layers,
+  Link2,
+  ListOrdered,
   Loader2,
   RotateCw,
   Table2,
@@ -172,11 +174,14 @@ export const TreeRow = memo(function TreeRow({
         return { icon: <Eye size={15} />, cls: "icon-view" };
       case "function":
         return { icon: <Zap size={15} />, cls: "icon-function" };
+      case "object":
+        return { icon: node.tableType === "SEQUENCE" ? <ListOrdered size={15} /> : <Link2 size={15} />, cls: "icon-function" };
       case "partition-group":
         return { icon: <GitBranch size={15} />, cls: "icon-partition-group" };
       case "table-group":
       case "view-group":
       case "function-group":
+      case "object-group":
         return { icon: isExpanded ? <FolderOpen size={15} /> : <Folder size={15} />, cls: "icon-folder" };
       default:
         return { icon: <Database size={15} />, cls: "icon-database" };
