@@ -149,6 +149,7 @@ jobs:
       - test-tidb
       - test-sqlite
       - test-mssql
+      - test-oracle
       - test-cassandra
       - test-scylladb
       - test-ssh-tunnel
@@ -594,6 +595,62 @@ jobs:
         with:
           name: lcov-mssql
           path: lcov-mssql.info
+          retention-days: 1
+          if-no-files-found: ignore
+
+  test-oracle:
+    name: Oracle
+    needs: [changes]
+    if: needs.changes.outputs.backend == 'true'
+    runs-on: ubuntu-latest
+    services:
+      oracle:
+        image: gvenzl/oracle-free:23-slim-faststart
+        env:
+          ORACLE_PASSWORD: "Str0ngPassw0rd"
+          APP_USER: TABLIO
+          APP_USER_PASSWORD: Tablio123
+        ports:
+          - 1521:1521
+        options: >-
+          --health-cmd healthcheck.sh
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 20
+          --health-start-period 30s
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev librsvg2-dev libayatana-appindicator3-dev patchelf
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools-preview
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov
+
+      - name: Run Oracle integration tests with coverage
+        env:
+          TEST_ORACLE_URL: "oracle://TABLIO:Tablio123@localhost:1521/FREEPDB1"
+        run: |
+          cargo llvm-cov --manifest-path src-tauri/Cargo.toml --test oracle_integration \
+            --lcov --output-path "${{ github.workspace }}/lcov-oracle.info"
+
+      - name: Upload coverage
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: lcov-oracle
+          path: lcov-oracle.info
           retention-days: 1
           if-no-files-found: ignore
 
@@ -1072,6 +1129,7 @@ jobs:
       - test-mysql
       - test-mariadb
       - test-mssql
+      - test-oracle
       - test-cockroachdb
       - test-tidb
       - test-sqlite

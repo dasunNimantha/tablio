@@ -217,6 +217,24 @@ pub async fn list_functions(
 }
 
 #[tauri::command]
+pub async fn list_schema_objects(
+    pool: State<'_, Arc<PoolManager>>,
+    connection_id: String,
+    database: String,
+    schema: String,
+    object_type: String,
+) -> Result<Vec<String>, String> {
+    let driver = pool
+        .get_driver(&connection_id)
+        .await
+        .map_err(|e| e.to_string())?;
+    driver
+        .list_schema_objects(&database, &schema, &object_type)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub async fn list_triggers(
     pool: State<'_, Arc<PoolManager>>,
     connection_id: String,

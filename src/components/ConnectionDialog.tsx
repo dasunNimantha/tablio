@@ -393,6 +393,8 @@ export function normalizeConnectionForm(form: ConnectionConfig): ConnectionConfi
 
   return {
     ...form,
+    // The Oracle driver always verifies the certificate.
+    trust_server_cert: form.db_type === "oracle" ? false : form.trust_server_cert,
     name: form.name.trim(),
     host: form.db_type === "sqlite" ? "" : form.host.trim(),
     user: form.db_type === "sqlite" ? form.user : form.user.trim(),
@@ -854,7 +856,10 @@ function SshTunnelSection({
   // the user sees them at the moment they enable the tunnel rather
   // than discovering them at connect time.
   const tlsVerifyConflict =
-    enabled && !!form.ssl && !form.trust_server_cert && form.db_type !== "cassandra";
+    enabled &&
+    !!form.ssl &&
+    (!form.trust_server_cert || form.db_type === "oracle") &&
+    form.db_type !== "cassandra";
   const cassandraPeerDiscovery = enabled && form.db_type === "cassandra";
   // Warns only when the field actually contains something — empty
   // passphrases are unencrypted keys, not a security risk.
@@ -888,9 +893,15 @@ function SshTunnelSection({
                 <span>
                   After tunneling, the driver connects to{" "}
                   <code>127.0.0.1</code> — the server certificate's hostname
-                  won't match. Either turn on{" "}
-                  <em>Trust server certificate</em> in the Security section, or
-                  disable SSL.
+                  won't match.{" "}
+                  {form.db_type === "oracle" ? (
+                    <>Disable SSL in the Security section, or connect without the tunnel.</>
+                  ) : (
+                    <>
+                      Either turn on <em>Trust server certificate</em> in the
+                      Security section, or disable SSL.
+                    </>
+                  )}
                 </span>
               </div>
             </div>
@@ -1592,6 +1603,12 @@ export function ConnectionDialog({ onClose, editConfig, duplicate }: Props) {
                       </span>
                     </label>
 
+                    {form.db_type === "oracle" ? (
+                      <div className="connection-section-note">
+                        Oracle connections always verify the server certificate, against the host
+                        name you connect to.
+                      </div>
+                    ) : (
                     <label
                       className={`security-toggle security-toggle--nested${
                         form.trust_server_cert ? " security-toggle--active" : ""
@@ -1613,6 +1630,7 @@ export function ConnectionDialog({ onClose, editConfig, duplicate }: Props) {
                         <span className="security-toggle__label">Trust server certificate</span>
                       </span>
                     </label>
+                    )}
                   </div>
                 ) : (
                   <div className="connection-section-note">

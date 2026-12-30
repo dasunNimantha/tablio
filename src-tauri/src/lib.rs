@@ -57,6 +57,7 @@ pub fn run() {
             list_foreign_keys,
             list_referenced_by,
             list_functions,
+            list_schema_objects,
             list_triggers,
             get_table_stats,
             execute_query,

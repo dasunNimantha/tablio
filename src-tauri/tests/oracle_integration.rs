@@ -789,3 +789,110 @@ async fn dashboard_does_not_wait_for_a_running_query() {
     assert!(!run.is_finished());
     run.await.unwrap().unwrap();
 }
+
+#[tokio::test]
+async fn cancelling_a_script_stops_it_and_commits_nothing() {
+    let (d, s, _) = oracle_driver!();
+    let t = "TABLIO_CANCEL";
+    drop_quietly(&d, &s, t).await;
+    exec(&d, &format!("CREATE TABLE {t} (x NUMBER)")).await;
+    let d = std::sync::Arc::new(d);
+    let token = tablio_lib::db::cancel::CancellationToken::new();
+    let script = format!(
+        "BEGIN INSERT INTO {t} VALUES (0); DBMS_SESSION.SLEEP(4); END;\n/\n\
+         INSERT INTO {t} VALUES (1);\nINSERT INTO {t} VALUES (2);"
+    );
+    let run = {
+        let (d, token) = (d.clone(), token.clone());
+        tokio::spawn(async move { d.execute_query_cancellable("", &script, token).await })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+    token.cancel();
+    let err = run.await.unwrap().unwrap_err();
+    assert!(tablio_lib::db::cancel::is_cancelled_error(&err), "{err}");
+    // Long enough for the abandoned session to have run the whole script.
+    tokio::time::sleep(std::time::Duration::from_secs(6)).await;
+    let r = exec(&d, &format!("SELECT COUNT(*) FROM {t}")).await;
+    assert_eq!(r.rows[0][0], json!(0));
+    drop_quietly(&d, &s, t).await;
+}
+
+#[tokio::test]
+async fn q_quoted_strings_run_as_written() {
+    let (d, _, _) = oracle_driver!();
+    let r = exec(&d, "SELECT q'[it's; ok]' AS a FROM dual").await;
+    assert_eq!(r.rows, vec![vec![json!("it's; ok")]]);
+    let r = exec(
+        &d,
+        "SELECT q'[it's]' AS a FROM dual; SELECT 2 AS b FROM dual;",
+    )
+    .await;
+    assert_eq!(r.rows, vec![vec![json!(2)]]);
+}
+
+#[tokio::test]
+async fn lists_sequences_and_synonyms_and_shows_their_ddl() {
+    let (d, s, _) = oracle_driver!();
+    let _ = d.drop_object("", &s, "TABLIO_SEQ", "SEQUENCE").await;
+    let _ = d.drop_object("", &s, "TABLIO_SYN", "SYNONYM").await;
+    let _ = d.drop_object("", &s, "TABLIO_PROC", "PROCEDURE").await;
+    exec(&d, "CREATE SEQUENCE tablio_seq").await;
+    exec(
+        &d,
+        "CREATE PROCEDURE tablio_proc AS BEGIN NULL; END;\n/\nSELECT 1 FROM dual",
+    )
+    .await;
+    // APP_USER of the test image may lack CREATE SYNONYM.
+    let synonym = d
+        .execute_query("", "CREATE SYNONYM tablio_syn FOR tablio_seq")
+        .await
+        .is_ok();
+    let mut kinds = vec![("TABLIO_SEQ", "SEQUENCE")];
+    if synonym {
+        kinds.push(("TABLIO_SYN", "SYNONYM"));
+    }
+    for (name, kind) in kinds {
+        let names = d.list_schema_objects("", &s, kind).await.unwrap();
+        assert!(names.iter().any(|n| n == name), "{names:?}");
+        assert!(!names.iter().any(|n| n.starts_with("ISEQ$$")), "{names:?}");
+        let ddl = d.get_ddl("", &s, name, kind).await.unwrap();
+        assert!(ddl.contains(name), "{ddl}");
+        d.drop_object("", &s, name, kind).await.unwrap();
+        let names = d.list_schema_objects("", &s, kind).await.unwrap();
+        assert!(!names.iter().any(|n| n == name), "{names:?}");
+    }
+    let ddl = d.get_ddl("", &s, "TABLIO_PROC", "PROCEDURE").await.unwrap();
+    assert!(ddl.contains("TABLIO_PROC"), "{ddl}");
+    d.drop_object("", &s, "TABLIO_PROC", "PROCEDURE")
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn materialized_views_are_not_listed_as_tables() {
+    let (d, s, _) = oracle_driver!();
+    let mv = "TABLIO_MV";
+    let _ = d.drop_object("", &s, mv, "MATERIALIZED VIEW").await;
+    if let Err(e) = d
+        .execute_query(
+            "",
+            &format!("CREATE MATERIALIZED VIEW {mv} AS SELECT 1 AS x FROM dual"),
+        )
+        .await
+    {
+        // APP_USER of the test image may lack CREATE MATERIALIZED VIEW.
+        assert!(e.to_string().contains("ORA-01031"), "{e}");
+        eprintln!("Skipping: no CREATE MATERIALIZED VIEW privilege");
+        return;
+    }
+    let tables = d.list_tables("", &s).await.unwrap();
+    let kinds: Vec<&str> = tables
+        .iter()
+        .filter(|t| t.name == mv)
+        .map(|t| t.table_type.as_str())
+        .collect();
+    assert_eq!(kinds, vec!["MATERIALIZED VIEW"]);
+    d.drop_object("", &s, mv, "MATERIALIZED VIEW")
+        .await
+        .unwrap();
+}

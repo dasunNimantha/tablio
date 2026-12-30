@@ -80,12 +80,42 @@ pub fn split_sql_statements(sql: &str) -> Vec<String> {
 ///   `NO_BACKSLASH_ESCAPES`), so `'it\'s'` is one literal.
 /// * `Postgres` — standard strings have no backslash escapes, but
 ///   `E'...'` escape strings do.
+/// * `Oracle` — SQL-standard rules plus `q'[...]'` alternative quoting;
+///   `$` and `[` never quote anything there (`$` is an identifier char).
 /// * `Generic` — SQL-standard rules only (`''` escape, no backslash).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SqlDialect {
     Generic,
     Postgres,
     MySql,
+    Oracle,
+}
+
+/// For an Oracle `q'[...]'` / `nq'{...}'` literal whose opening quote is
+/// at `chars[pos]`: the index just past its closing quote, or `Some(None)`
+/// when it is never closed. `None` if the quote is an ordinary one.
+pub(crate) fn oracle_q_quote_end(chars: &[char], pos: usize) -> Option<Option<usize>> {
+    let q = pos.checked_sub(1)?;
+    let prefixed = matches!(chars[q], 'q' | 'Q')
+        && (is_word_start(chars, q)
+            || (matches!(chars[q - 1], 'n' | 'N') && is_word_start(chars, q - 1)));
+    if !prefixed {
+        return None;
+    }
+    let open = *chars.get(pos + 1).filter(|c| !c.is_whitespace())?;
+    let close = match open {
+        '[' => ']',
+        '{' => '}',
+        '(' => ')',
+        '<' => '>',
+        c => c,
+    };
+    let body = pos + 2;
+    Some(
+        (body..chars.len().saturating_sub(1))
+            .find(|&i| chars[i] == close && chars[i + 1] == '\'')
+            .map(|i| i + 2),
+    )
 }
 
 /// Dialect-aware variant of [`split_sql_statements`].
@@ -232,7 +262,7 @@ pub fn split_sql_statements_for(sql: &str, dialect: SqlDialect) -> Vec<String> {
         // alphanumerics + underscores. Anything until the matching
         // `$<ident>?$` is content. Closing tag must match the
         // opening tag exactly.
-        if c == '$' {
+        if c == '$' && dialect != SqlDialect::Oracle {
             // Try to parse an opening dollar-quote tag starting at `i`.
             let mut tag_end = i + 1;
             let mut tag_buf = String::new();
@@ -286,6 +316,15 @@ pub fn split_sql_statements_for(sql: &str, dialect: SqlDialect) -> Vec<String> {
             // Else: fall through and treat `$` as a regular character.
         }
 
+        if c == '\'' && dialect == SqlDialect::Oracle {
+            if let Some(end) = oracle_q_quote_end(&chars, i) {
+                let end = end.unwrap_or(chars.len());
+                push_slice(&mut current, &chars, i, end - i);
+                i = end;
+                continue;
+            }
+        }
+
         // Single-quoted string. `''` is the SQL-standard escape;
         // backslash escapes apply on MySQL and in Postgres `E'...'`.
         if c == '\'' {
@@ -294,7 +333,7 @@ pub fn split_sql_statements_for(sql: &str, dialect: SqlDialect) -> Vec<String> {
                 SqlDialect::Postgres => {
                     i > 0 && matches!(chars[i - 1], 'E' | 'e') && is_word_start(&chars, i - 1)
                 }
-                SqlDialect::Generic => false,
+                SqlDialect::Generic | SqlDialect::Oracle => false,
             };
             current.push(c);
             i += 1;
@@ -372,7 +411,7 @@ pub fn split_sql_statements_for(sql: &str, dialect: SqlDialect) -> Vec<String> {
 
         // Bracket-quoted identifier (SQLite + SQL Server). No escape;
         // first `]` closes.
-        if c == '[' {
+        if c == '[' && dialect != SqlDialect::Oracle {
             current.push(c);
             i += 1;
             while i < chars.len() {
@@ -495,6 +534,16 @@ pub fn mask_quoted_contents(s: &str, dialect: SqlDialect) -> Option<String> {
     let mut i = 0;
     while i < chars.len() {
         let c = chars[i];
+        if c == '\'' && dialect == SqlDialect::Oracle {
+            if let Some(end) = oracle_q_quote_end(&chars, i) {
+                let end = end?;
+                out.push('\'');
+                out.extend(std::iter::repeat_n(' ', end - i - 2));
+                out.push('\'');
+                i = end;
+                continue;
+            }
+        }
         let close = match c {
             '\'' | '"' | '`' => c,
             '[' if dialect == SqlDialect::Generic => ']',

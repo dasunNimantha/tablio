@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { getMatcher, NO_FILTER, type TreeFilter, type TreeNode } from "./treeModel";
+import { getMatcher, NO_FILTER, objectTypeOf, parentGroup, schemaGroups, type TreeFilter, type TreeNode } from "./treeModel";
 
 const node = (id: string, type: TreeNode["type"], label = id, extra: Partial<TreeNode> = {}): TreeNode => ({
   id,
@@ -69,5 +69,32 @@ describe("getMatcher", () => {
     const clash = node("c:db:s:tables", "table", "tables");
     const match = getMatcher({ [group.id]: [clash] }, filter("zzz"));
     expect(match(group)).toBe(false);
+  });
+});
+
+describe("object types", () => {
+  it("sends the kind the server knows the object by", () => {
+    expect(objectTypeOf(node("t", "table", "t", { tableType: "BASE TABLE" }))).toBe("TABLE");
+    expect(objectTypeOf(node("v", "view", "v", { tableType: "VIEW" }))).toBe("VIEW");
+    expect(objectTypeOf(node("m", "view", "m", { tableType: "MATERIALIZED VIEW" }))).toBe("MATERIALIZED VIEW");
+    expect(objectTypeOf(node("f", "function"))).toBe("FUNCTION");
+    expect(objectTypeOf(node("p", "function", "p", { tableType: "procedure" }))).toBe("PROCEDURE");
+    expect(objectTypeOf(node("k", "function", "k", { tableType: "PACKAGE" }))).toBe("PACKAGE");
+    expect(objectTypeOf(node("s", "object", "s", { tableType: "SEQUENCE" }))).toBe("SEQUENCE");
+  });
+
+  it("lists sequences and synonyms on Oracle only", () => {
+    const schema = node("c:db:s", "schema", "s", { database: "db", schema: "s" });
+    const labels = (dbType: Parameters<typeof schemaGroups>[1]) => schemaGroups(schema, dbType).map((g) => g.label);
+    expect(labels("postgres")).toEqual(["Tables", "Views", "Functions"]);
+    expect(labels("oracle")).toEqual(["Tables", "Views", "Functions", "Sequences", "Synonyms"]);
+  });
+
+  it("finds the folder to reload after a drop", () => {
+    const at = { database: "db", schema: "s" };
+    expect(parentGroup(node("x", "table", "x", at)).id).toBe("c:db:s:tables");
+    expect(parentGroup(node("x", "view", "x", at)).id).toBe("c:db:s:views");
+    const synonyms = parentGroup(node("x", "object", "x", { ...at, tableType: "SYNONYM" }));
+    expect(synonyms).toMatchObject({ id: "c:db:s:objects:SYNONYM", type: "object-group", tableType: "SYNONYM" });
   });
 });

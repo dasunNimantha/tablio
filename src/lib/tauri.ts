@@ -164,6 +164,8 @@ async function mockInvoke<T>(cmd: string, args?: Record<string, unknown>): Promi
       return undefined as T;
     case "list_functions":
       return mock.mockFunctions as T;
+    case "list_schema_objects":
+      return [] as T;
     case "list_triggers":
       return [] as T;
     case "list_referenced_by":
@@ -1070,6 +1072,14 @@ export const api = {
     schema: string
   ): Promise<FunctionInfo[]> =>
     invoke("list_functions", { connectionId, database, schema }),
+
+  listSchemaObjects: (
+    connectionId: string,
+    database: string,
+    schema: string,
+    objectType: string
+  ): Promise<string[]> =>
+    invoke("list_schema_objects", { connectionId, database, schema, objectType }),
 
   listTriggers: (
     connectionId: string,

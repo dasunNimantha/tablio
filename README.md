@@ -36,6 +36,12 @@ Most database GUIs are either bloated, expensive, or locked to a single engine. 
 ### Multi-Database Support
 Connect to PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, CockroachDB, TiDB, SQLite, and Cassandra/ScyllaDB from one application. Oracle uses Oracle's pure-Rust thin driver ([rust-oracledb](https://github.com/oracle/rust-oracledb)), so no Instant Client is needed; enter the service name (or a full connect descriptor) in the Service name field. Each database has a dedicated driver with engine-specific optimizations. Save, organize, and color-code your connections. Supports SSL/TLS with configurable certificate validation and SSH tunnels with password / identity-file / agent auth, host-key fingerprint confirmation, persistent known-hosts, and `~/.ssh/config` import.
 
+Not supported on Oracle yet:
+- Backup and restore
+- Creating, altering or dropping users
+- *Trust server certificate*: with SSL on, the certificate is always verified against the host name
+- SSL through an SSH tunnel (use one or the other)
+
 ### Data Browsing and Inline Editing
 - Paginated, sortable, and filterable data grid powered by AG Grid
 - Edit cells inline with change tracking and single-transaction commits
@@ -199,6 +205,7 @@ tablio/
 │   │   │   ├── postgres.rs, cockroachdb.rs, pg_common.rs
 │   │   │   ├── mysql.rs, mariadb.rs, tidb.rs, mysql_common.rs
 │   │   │   ├── mssql.rs
+│   │   │   ├── oracle.rs
 │   │   │   ├── cassandra.rs
 │   │   │   └── sqlite.rs
 │   │   ├── commands/       # Tauri IPC command handlers
@@ -209,7 +216,7 @@ tablio/
 
 | Layer | Stack |
 |-------|-------|
-| Backend | Rust, sqlx, tiberius, scylla, russh, rust_xlsxwriter, calamine, Tokio, Tauri 2 |
+| Backend | Rust, sqlx, tiberius, oracledb, scylla, russh, rust_xlsxwriter, calamine, Tokio, Tauri 2 |
 | Frontend | React, TypeScript, AG Grid, Monaco Editor, Chart.js |
 | State | Zustand with localStorage persistence |
 | IPC | Tauri invoke commands |

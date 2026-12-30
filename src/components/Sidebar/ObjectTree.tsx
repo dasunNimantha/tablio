@@ -44,6 +44,9 @@ import {
   type TreeRowHandlers,
   type TreeState,
   type TreeStore,
+  objectTypeOf,
+  parentGroup,
+  schemaGroups,
 } from "./treeModel";
 import { TreeRow } from "./TreeRows";
 import "./Sidebar.css";
@@ -434,6 +437,7 @@ export const ObjectTree = memo(function ObjectTree({ onAddConnection, onCreateTa
 
   const fetchChildren = useCallback(async (node: TreeNode): Promise<TreeNode[]> => {
     let children: TreeNode[] = [];
+    const dbType = useConnectionStore.getState().connections.find((c) => c.id === node.connectionId)?.db_type;
 
     if (node.type === "connection") {
       const dbs: DatabaseInfo[] = await api.listDatabases(node.connectionId);
@@ -463,35 +467,10 @@ export const ObjectTree = memo(function ObjectTree({ onAddConnection, onCreateTa
 
       if (schemasToShow.length === 1) {
         const s = schemasToShow[0];
-        children = [
-          {
-            id: `${node.connectionId}:${node.database}:${s.name}:tables`,
-            label: "Tables",
-            type: "table-group" as const,
-            connectionId: node.connectionId,
-            connectionColor: node.connectionColor,
-            database: node.database,
-            schema: s.name,
-          },
-          {
-            id: `${node.connectionId}:${node.database}:${s.name}:views`,
-            label: "Views",
-            type: "view-group" as const,
-            connectionId: node.connectionId,
-            connectionColor: node.connectionColor,
-            database: node.database,
-            schema: s.name,
-          },
-          {
-            id: `${node.connectionId}:${node.database}:${s.name}:functions`,
-            label: "Functions",
-            type: "function-group" as const,
-            connectionId: node.connectionId,
-            connectionColor: node.connectionColor,
-            database: node.database,
-            schema: s.name,
-          },
-        ];
+        children = schemaGroups(
+          { ...node, id: `${node.connectionId}:${node.database}:${s.name}`, type: "schema", schema: s.name },
+          dbType,
+        );
       } else {
         children = schemasToShow.map((s) => ({
           id: `${node.connectionId}:${node.database}:${s.name}`,
@@ -504,35 +483,25 @@ export const ObjectTree = memo(function ObjectTree({ onAddConnection, onCreateTa
         }));
       }
     } else if (node.type === "schema") {
-      children = [
-        {
-          id: `${node.id}:tables`,
-          label: "Tables",
-          type: "table-group" as const,
-          connectionId: node.connectionId,
-          connectionColor: node.connectionColor,
-          database: node.database,
-          schema: node.schema,
-        },
-        {
-          id: `${node.id}:views`,
-          label: "Views",
-          type: "view-group" as const,
-          connectionId: node.connectionId,
-          connectionColor: node.connectionColor,
-          database: node.database,
-          schema: node.schema,
-        },
-        {
-          id: `${node.id}:functions`,
-          label: "Functions",
-          type: "function-group" as const,
-          connectionId: node.connectionId,
-          connectionColor: node.connectionColor,
-          database: node.database,
-          schema: node.schema,
-        },
-      ];
+      children = schemaGroups(node, dbType);
+    } else if (node.type === "object-group") {
+      const names = await api.listSchemaObjects(
+        node.connectionId,
+        node.database!,
+        node.schema!,
+        node.tableType!
+      );
+      children = names.map((name) => ({
+        id: `${node.id}:${name}`,
+        label: name,
+        type: "object" as const,
+        connectionId: node.connectionId,
+        connectionColor: node.connectionColor,
+        database: node.database,
+        schema: node.schema,
+        tableName: name,
+        tableType: node.tableType,
+      }));
     } else if (node.type === "function-group") {
       const funcs: FunctionInfo[] = await api.listFunctions(
         node.connectionId,
@@ -558,7 +527,9 @@ export const ObjectTree = memo(function ObjectTree({ onAddConnection, onCreateTa
       );
       const isTableGroup = node.type === "table-group";
       const filtered = tables.filter((t) =>
-        isTableGroup ? t.table_type === "BASE TABLE" : t.table_type === "VIEW"
+        isTableGroup
+          ? t.table_type === "BASE TABLE"
+          : t.table_type === "VIEW" || t.table_type === "MATERIALIZED VIEW"
       );
 
       if (isTableGroup) {
@@ -770,7 +741,7 @@ export const ObjectTree = memo(function ObjectTree({ onAddConnection, onCreateTa
   };
 
   const handleViewDdl = (node: TreeNode) => {
-    const objType = node.type === "view" ? "VIEW" : "TABLE";
+    const objType = objectTypeOf(node);
     const tabId = `ddl:${node.connectionId}:${node.database}:${node.schema}:${node.tableName}`;
     const tab: TabInfo = {
       id: tabId,
@@ -811,7 +782,7 @@ export const ObjectTree = memo(function ObjectTree({ onAddConnection, onCreateTa
   };
 
   const handleDropObject = (node: TreeNode) => {
-    const objType = node.type === "view" ? "VIEW" : "TABLE";
+    const objType = objectTypeOf(node);
     setConfirmAction({
       title: `Drop ${objType}`,
       message: `Are you sure you want to drop ${objType.toLowerCase()} "${node.schema}.${node.tableName}"? This action cannot be undone.`,
@@ -825,9 +796,8 @@ export const ObjectTree = memo(function ObjectTree({ onAddConnection, onCreateTa
           object_type: objType,
         });
         addToast(`Dropped ${objType.toLowerCase()} ${node.schema}.${node.tableName}`, "success");
-        const parentId = node.type === "view"
-          ? `${node.connectionId}:${node.database}:${node.schema}:views`
-          : `${node.connectionId}:${node.database}:${node.schema}:tables`;
+        const parentNode = parentGroup(node);
+        const parentId = parentNode.id;
         setChildrenMap((prev) => {
           const next = { ...prev };
           delete next[parentId];
@@ -839,15 +809,6 @@ export const ObjectTree = memo(function ObjectTree({ onAddConnection, onCreateTa
           return next;
         });
         setTimeout(() => {
-          const parentNode: TreeNode = {
-            id: parentId,
-            label: node.type === "view" ? "Views" : "Tables",
-            type: node.type === "view" ? "view-group" : "table-group",
-            connectionId: node.connectionId,
-            connectionColor: node.connectionColor,
-            database: node.database,
-            schema: node.schema,
-          };
           toggleExpand(parentNode);
         }, 50);
       },
@@ -1184,10 +1145,21 @@ export const ObjectTree = memo(function ObjectTree({ onAddConnection, onCreateTa
             database: node.database!,
             schema: node.schema!,
             table: node.tableName,
-            objectType: "FUNCTION",
+            objectType: objectTypeOf(node),
           };
           openTab(tab);
         },
+      });
+    }
+
+    if (node.type === "object") {
+      items.push({
+        label: "View DDL",
+        action: () => handleViewDdl(node),
+      });
+      items.push({
+        label: `Drop ${node.tableType === "SEQUENCE" ? "Sequence" : "Synonym"}`,
+        action: () => handleDropObject(node),
       });
     }
 
@@ -1338,7 +1310,7 @@ export const ObjectTree = memo(function ObjectTree({ onAddConnection, onCreateTa
       });
     }
 
-    if (!["table", "view"].includes(node.type)) {
+    if (!["table", "view", "object"].includes(node.type)) {
       items.push({
         label: "Refresh",
         action: () => handleRefreshNode(node),

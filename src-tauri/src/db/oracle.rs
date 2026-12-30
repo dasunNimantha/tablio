@@ -36,7 +36,8 @@ use crate::db::console::{console_result, ResultSet, SESSION_RESET_NOTICE};
 use crate::db::DatabaseDriver;
 use crate::models::*;
 use crate::util::sql::{
-    exact_numeric_text_to_json, leading_words, split_sql_statements_for, SqlDialect,
+    exact_numeric_text_to_json, leading_words, oracle_q_quote_end, split_sql_statements_for,
+    SqlDialect,
 };
 use crate::util::values::{f32_to_json, f64_to_json, hex_encode};
 
@@ -86,7 +87,7 @@ fn default_fragment_is_unsafe(s: &str) -> bool {
 }
 
 fn filter_unsafe_reason(filter: &str) -> Option<&'static str> {
-    crate::util::sql::filter_unsafe_reason_for(filter, SqlDialect::Generic)
+    crate::util::sql::filter_unsafe_reason_for(filter, SqlDialect::Oracle)
 }
 
 /// Base name of a column type, upper-cased: `TIMESTAMP(6) WITH TIME ZONE`
@@ -660,7 +661,7 @@ fn starts_plsql(stmt: &str) -> bool {
 pub fn oracle_statements(sql: &str) -> Vec<String> {
     let mut out = Vec::new();
     for chunk in split_on_slash_lines(sql) {
-        let stmts = split_sql_statements_for(&chunk, SqlDialect::Generic);
+        let stmts = split_sql_statements_for(&chunk, SqlDialect::Oracle);
         let mut i = 0;
         while i < stmts.len() {
             if starts_plsql(&stmts[i]) {
@@ -682,53 +683,45 @@ pub fn oracle_statements(sql: &str) -> Vec<String> {
     out
 }
 
-/// Split on lines that contain only `/` (outside of quotes and block
-/// comments, which a `/` line can't sensibly be inside of in practice).
+/// Split on lines that contain only `/`, outside of quotes and comments.
 fn split_on_slash_lines(sql: &str) -> Vec<String> {
+    let chars: Vec<char> = sql.chars().collect();
+    let find = |from: usize, pat: &[char]| {
+        (from..chars.len())
+            .find(|&i| chars[i..].starts_with(pat))
+            .map_or(chars.len(), |i| i + pat.len())
+    };
     let mut chunks = Vec::new();
-    let mut current = String::new();
-    let mut in_block_comment = false;
-    let mut in_quote = false;
-    for line in sql.split_inclusive('\n') {
-        if !in_block_comment && !in_quote && line.trim() == "/" {
-            if !current.trim().is_empty() {
-                chunks.push(std::mem::take(&mut current));
-            } else {
-                current.clear();
-            }
-            continue;
-        }
-        // Track quote / block comment state across lines (roughly: enough
-        // to avoid treating a `/` line inside a string as a separator).
-        let mut chars = line.chars().peekable();
-        while let Some(c) = chars.next() {
-            if in_block_comment {
-                if c == '*' && chars.peek() == Some(&'/') {
-                    chars.next();
-                    in_block_comment = false;
-                }
-            } else if in_quote {
-                if c == '\'' {
-                    if chars.peek() == Some(&'\'') {
-                        chars.next();
-                    } else {
-                        in_quote = false;
-                    }
-                }
-            } else if c == '\'' {
-                in_quote = true;
-            } else if c == '-' && chars.peek() == Some(&'-') {
-                break;
-            } else if c == '/' && chars.peek() == Some(&'*') {
-                chars.next();
-                in_block_comment = true;
+    let mut start = 0;
+    let mut i = 0;
+    while i < chars.len() {
+        if i == 0 || chars[i - 1] == '\n' {
+            let end = find(i, &['\n']);
+            if chars[i..end].iter().collect::<String>().trim() == "/" {
+                chunks.push(chars[start..i].iter().collect::<String>());
+                start = end;
+                i = end;
+                continue;
             }
         }
-        current.push_str(line);
+        i = match chars[i] {
+            // A doubled `''` reads as two adjacent literals, which ends
+            // in the same place.
+            '\'' => match oracle_q_quote_end(&chars, i) {
+                Some(end) => end.unwrap_or(chars.len()),
+                None => find(i + 1, &['\'']),
+            },
+            '"' => find(i + 1, &['"']),
+            // Stop on the newline, so the next line is looked at.
+            '-' if chars.get(i + 1) == Some(&'-') => (i..chars.len())
+                .find(|&n| chars[n] == '\n')
+                .unwrap_or(chars.len()),
+            '/' if chars.get(i + 1) == Some(&'*') => find(i + 2, &['*', '/']),
+            _ => i + 1,
+        };
     }
-    if !current.trim().is_empty() {
-        chunks.push(current);
-    }
+    chunks.push(chars[start..].iter().collect());
+    chunks.retain(|c| !c.trim().is_empty());
     chunks
 }
 
@@ -754,13 +747,30 @@ fn changes_session(stmts: &[String]) -> bool {
 /// Run console statements on `conn`. With `autocommit`, every statement
 /// that may have changed data is committed right away, like the other
 /// engines' autocommit sessions.
-fn run_script(conn: &Connection, stmts: &[String], autocommit: bool) -> Result<QueryResult> {
+///
+/// Once `cancel` fires no further statement is started and nothing more
+/// is committed; the open transaction is rolled back.
+fn run_script(
+    conn: &Connection,
+    stmts: &[String],
+    autocommit: bool,
+    cancel: &CancellationToken,
+) -> Result<QueryResult> {
     let start = Instant::now();
+    let check_cancelled = || match cancel.is_cancelled() {
+        true => Err(cancelled_error()),
+        false => Ok(()),
+    };
+    let commit = || {
+        check_cancelled()?;
+        conn.commit().map_err(ora_err)
+    };
     let mut sets: Vec<ResultSet> = Vec::new();
     let mut rows_affected = 0u64;
     let mut failure: Option<anyhow::Error> = None;
     for stmt in stmts {
         let r = (|| -> Result<()> {
+            check_cancelled()?;
             let mut st = conn
                 .statement(stmt)
                 .and_then(|b| b.build())
@@ -775,6 +785,7 @@ fn run_script(conn: &Connection, stmts: &[String], autocommit: bool) -> Result<Q
                         .collect(),
                 );
                 for row in cursor {
+                    check_cancelled()?;
                     let row = row.map_err(ora_err)?;
                     set.push_row(|| row_to_json(&row));
                 }
@@ -785,7 +796,7 @@ fn run_script(conn: &Connection, stmts: &[String], autocommit: bool) -> Result<Q
                 rows_affected = r.rows_affected();
                 sets.clear();
                 if autocommit && is_change {
-                    conn.commit().map_err(ora_err)?;
+                    commit()?;
                 }
             }
             Ok(())
@@ -804,7 +815,10 @@ fn run_script(conn: &Connection, stmts: &[String], autocommit: bool) -> Result<Q
         // A query can open a transaction too (`SELECT ... FOR UPDATE`,
         // a database link); don't leave its locks on the shared session.
         if transaction_open(conn).unwrap_or(false) {
-            conn.commit().map_err(ora_err)?;
+            if let Err(e) = commit() {
+                let _ = conn.rollback();
+                return Err(e);
+            }
         }
     } else {
         // The script controls transactions: roll back one it left open so
@@ -1094,17 +1108,40 @@ struct ConnParams {
 /// service name; a full descriptor (`(DESCRIPTION=...)`) or an Easy
 /// Connect string (`host:port/service`) there is used as is, except with
 /// an SSH tunnel: it names its own host, so it would bypass the tunnel.
+///
+/// With SSL on, every address must use TCPS. The driver always verifies
+/// the certificate, against the host it connects to, and has no setting to
+/// change either, so options that need that are refused here rather than
+/// ignored.
 fn connect_descriptor(config: &ConnectionConfig) -> Result<String> {
     let target = config.database.trim();
+    let tunnelled = config.ssh_enabled && !config.ssh_host.is_empty();
+    if config.ssl && config.trust_server_cert {
+        anyhow::bail!(
+            "'Trust server certificate' isn't available for Oracle: the driver always verifies \
+             the certificate. Turn that option off."
+        );
+    }
+    if config.ssl && tunnelled {
+        anyhow::bail!(
+            "SSL can't be combined with an SSH tunnel for Oracle: the certificate would be checked \
+             against the tunnel's local address and never match. Turn SSL off (the tunnel already \
+             encrypts the connection up to the SSH server) or connect without the tunnel."
+        );
+    }
     if target.starts_with('(') || target.contains('/') {
-        if config.ssh_enabled && !config.ssh_host.is_empty() {
+        if tunnelled {
             anyhow::bail!(
                 "A connect descriptor can't be used with an SSH tunnel, because it would bypass \
                  the tunnel. Enter the database host and port in their own fields and only the \
                  service name in the Service name field."
             );
         }
-        return Ok(target.to_string());
+        return if config.ssl {
+            require_tcps(target)
+        } else {
+            Ok(target.to_string())
+        };
     }
     if target.is_empty() {
         anyhow::bail!(
@@ -1126,6 +1163,35 @@ fn connect_descriptor(config: &ConnectionConfig) -> Result<String> {
         "(DESCRIPTION=(ADDRESS=(PROTOCOL={protocol})(HOST={host})(PORT={port}))\
          (CONNECT_DATA=(SERVICE_NAME={target})))"
     ))
+}
+
+/// `target` (a descriptor or Easy Connect string) made to use TCPS: an Easy
+/// Connect string without a protocol gets `tcps://`; anything that still
+/// has an address on another protocol is refused.
+fn require_tcps(target: &str) -> Result<String> {
+    let has_protocol = |t: &str| {
+        t.split_once("://")
+            .is_some_and(|(p, _)| p.chars().all(|c| c.is_alphabetic() || "-_".contains(c)))
+    };
+    let target = if target.starts_with('(') || has_protocol(target) {
+        target.to_string()
+    } else {
+        format!("tcps://{}", target.trim_start_matches('/'))
+    };
+    // The driver's own reading of it, with every address's protocol spelled out.
+    let parsed = oracledb::Config::default()
+        .set_connect_string(&target)
+        .map_err(|e| anyhow!("Invalid Oracle connect string: {}", e))?
+        .get_connect_descriptor()
+        .to_ascii_uppercase();
+    let addresses = parsed.matches("(PROTOCOL=").count();
+    if addresses == 0 || addresses != parsed.matches("(PROTOCOL=TCPS)").count() {
+        anyhow::bail!(
+            "SSL is on, but the connect string in the Service name field doesn't use TCPS. \
+             Use tcps:// or (PROTOCOL=TCPS) for every address, or turn SSL off."
+        );
+    }
+    Ok(target)
 }
 
 /// One open session plus its server-side identity (for `KILL SESSION`
@@ -1413,9 +1479,15 @@ impl DatabaseDriver for OracleDriver {
     async fn list_tables(&self, _database: &str, schema: &str) -> Result<Vec<TableInfo>> {
         let owner = str_lit(schema);
         let sql = format!(
-            "SELECT table_name, 'BASE TABLE' AS table_type, num_rows FROM all_tables \
-             WHERE owner = {owner} AND dropped = 'NO' AND nested = 'NO' AND secondary = 'N' \
-               AND (iot_type IS NULL OR iot_type = 'IOT') \
+            // A materialized view's rows live in a table of the same name.
+            "SELECT t.table_name, \
+                    CASE WHEN m.mview_name IS NULL THEN 'BASE TABLE' \
+                         ELSE 'MATERIALIZED VIEW' END AS table_type, \
+                    t.num_rows \
+             FROM all_tables t \
+             LEFT JOIN all_mviews m ON m.owner = t.owner AND m.mview_name = t.table_name \
+             WHERE t.owner = {owner} AND t.dropped = 'NO' AND t.nested = 'NO' \
+               AND t.secondary = 'N' AND (t.iot_type IS NULL OR t.iot_type = 'IOT') \
              UNION ALL \
              SELECT view_name, 'VIEW', NULL FROM all_views WHERE owner = {owner} \
              ORDER BY 1"
@@ -1547,6 +1619,28 @@ impl DatabaseDriver for OracleDriver {
                 })
             })
             .collect())
+    }
+
+    async fn list_schema_objects(
+        &self,
+        _database: &str,
+        schema: &str,
+        object_type: &str,
+    ) -> Result<Vec<String>> {
+        if !matches!(object_type, "SEQUENCE" | "SYNONYM") {
+            anyhow::bail!("Listing '{}' is not supported on Oracle", object_type);
+        }
+        // ISEQ$$_ sequences belong to identity columns and can't be
+        // changed or dropped on their own.
+        let sql = format!(
+            "SELECT object_name FROM all_objects \
+             WHERE owner = {} AND object_type = {} AND object_name NOT LIKE 'ISEQ$$%' \
+             ORDER BY object_name",
+            str_lit(schema),
+            str_lit(object_type)
+        );
+        let (_, rows) = self.run_select(&sql).await?;
+        Ok(rows.iter().filter_map(|r| json_str(r.first())).collect())
     }
 
     async fn list_triggers(
@@ -1686,9 +1780,13 @@ impl DatabaseDriver for OracleDriver {
 
     /// The thin driver can't interrupt a call in progress, so a cancel
     /// abandons the session: the blocking task keeps it until the server
-    /// answers and then closes it (rolling back anything uncommitted),
-    /// and the session is additionally killed from a new connection when
-    /// the login may do so. The next call opens a fresh session.
+    /// answers the statement in progress, then rolls that statement back,
+    /// skips the rest of the script and closes the session. The session is
+    /// additionally killed from a new connection when the login may do so.
+    /// The next call opens a fresh session.
+    ///
+    /// Without transaction control in the script, statements that had
+    /// finished before the cancel are already committed and stay so.
     async fn execute_query_cancellable(
         &self,
         _database: &str,
@@ -1712,8 +1810,9 @@ impl DatabaseDriver for OracleDriver {
             None => unless_cancelled(self.open(), &cancel).await?,
         };
         let (sid, serial) = (session.sid, session.serial);
+        let token = cancel.clone();
         let mut handle = tokio::task::spawn_blocking(move || {
-            let r = run_script(&session.conn, &stmts, autocommit);
+            let r = run_script(&session.conn, &stmts, autocommit, &token);
             let alive = r.is_ok() || session.conn.ping().is_ok();
             (session, r, alive)
         });
@@ -1767,7 +1866,7 @@ impl DatabaseDriver for OracleDriver {
         }
         let stmt = crate::db::stream::single_query(
             stmts.first().map(String::as_str).unwrap_or(""),
-            SqlDialect::Generic,
+            SqlDialect::Oracle,
             &["SELECT", "WITH"],
         )?;
         enum Msg {
@@ -1972,6 +2071,7 @@ impl DatabaseDriver for OracleDriver {
             "PACKAGE" => "PACKAGE",
             "TRIGGER" => "TRIGGER",
             "SEQUENCE" => "SEQUENCE",
+            "SYNONYM" => "SYNONYM",
             "MATERIALIZED VIEW" => "MATERIALIZED_VIEW",
             other => anyhow::bail!("DDL for '{}' is not supported on Oracle", other),
         };
@@ -2530,6 +2630,35 @@ mod tests {
     }
 
     #[test]
+    fn q_quoted_strings_are_one_literal() {
+        assert_eq!(
+            oracle_statements("SELECT q'[it's]' AS A FROM dual; SELECT 2 AS B FROM dual;"),
+            vec!["SELECT q'[it's]' AS A FROM dual", "SELECT 2 AS B FROM dual"]
+        );
+        for sql in [
+            "SELECT q'[it's; ok]' AS A FROM dual",
+            "SELECT Q'{it's; ok}' AS A FROM dual",
+            "SELECT nq'!it's; ok!' AS A FROM dual",
+            "SELECT q'(it's\n/\n)' AS A FROM dual",
+            "SELECT q'''; '' FROM dual",
+        ] {
+            assert_eq!(oracle_statements(sql), vec![sql]);
+        }
+        // An identifier ending in q is not a prefix; `$` is not a quote.
+        assert_eq!(oracle_statements("SELECT 1 seq'[a'; SELECT 2").len(), 2);
+        assert_eq!(oracle_statements("SELECT a$b$ FROM t; SELECT 2").len(), 2);
+        // Comments and a `/` line after a q-quoted string still work.
+        let stmts =
+            oracle_statements("BEGIN p(q'[it's]'); END;\n/\n-- it's\nSELECT 1 FROM dual\n/\n");
+        assert_eq!(stmts.len(), 2);
+        assert!(stmts[0].contains("q'[it's]'"));
+
+        assert!(filter_unsafe_reason("a = q'[it's; ok]'").is_none());
+        assert!(filter_unsafe_reason("a = q'[']' ; DROP TABLE t --'").is_some());
+        assert!(filter_unsafe_reason("a = q'[open").is_some());
+    }
+
+    #[test]
     fn transaction_control_and_session_changes() {
         let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
         assert!(has_transaction_control(&s(&[
@@ -2819,6 +2948,56 @@ mod tests {
             ..cfg
         };
         assert!(connect_descriptor(&injected).is_err());
+    }
+
+    #[test]
+    fn ssl_is_never_silently_dropped() {
+        let ssl = |database: &str| ConnectionConfig {
+            host: "db.example.com".into(),
+            port: 2484,
+            database: database.into(),
+            ssl: true,
+            ..Default::default()
+        };
+        for (given, used) in [
+            ("h:2484/ORCL", "tcps://h:2484/ORCL"),
+            ("//h:2484/ORCL", "tcps://h:2484/ORCL"),
+            ("tcps://h:2484/ORCL", "tcps://h:2484/ORCL"),
+        ] {
+            assert_eq!(connect_descriptor(&ssl(given)).unwrap(), used);
+        }
+        let descriptor = |protocols: &[&str]| {
+            let addresses: String = protocols
+                .iter()
+                .map(|p| format!("(ADDRESS={p}(HOST=h)(PORT=2484))"))
+                .collect();
+            format!("(DESCRIPTION={addresses}(CONNECT_DATA=(SERVICE_NAME=ORCL)))")
+        };
+        let tcps = descriptor(&["(PROTOCOL=tcps)", "(PROTOCOL = TCPS)"]);
+        assert_eq!(connect_descriptor(&ssl(&tcps)).unwrap(), tcps);
+        for plain in [
+            "tcp://h:1521/ORCL".to_string(),
+            descriptor(&["(PROTOCOL=TCP)"]),
+            descriptor(&[""]),
+            descriptor(&["(PROTOCOL=TCPS)", "(PROTOCOL=TCP)"]),
+        ] {
+            let err = connect_descriptor(&ssl(&plain)).unwrap_err().to_string();
+            assert!(err.contains("TCPS"), "{plain}: {err}");
+        }
+
+        let trusting = ConnectionConfig {
+            trust_server_cert: true,
+            ..ssl("ORCL")
+        };
+        let err = connect_descriptor(&trusting).unwrap_err().to_string();
+        assert!(err.contains("Trust server certificate"), "{err}");
+        let tunnelled = ConnectionConfig {
+            ssh_enabled: true,
+            ssh_host: "bastion".into(),
+            ..ssl("ORCL")
+        };
+        let err = connect_descriptor(&tunnelled).unwrap_err().to_string();
+        assert!(err.contains("SSH tunnel"), "{err}");
     }
 
     #[test]

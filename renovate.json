@@ -9,6 +9,11 @@
     {
       "matchUpdateTypes": ["minor", "patch"],
       "automerge": true
+    },
+    {
+      "description": "Pinned to a beta whose API may change between releases: review by hand.",
+      "matchPackageNames": ["oracledb"],
+      "automerge": false
     }
   ]
 }
